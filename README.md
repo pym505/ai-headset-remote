@@ -1,56 +1,72 @@
 # Codex Headset Control
 
-Windows용 한국어 Codex 데스크톱 앱에서 등록한 헤드셋의 물리 버튼으로 받아쓰기와 전송을 제어합니다. KIMOKU Y3에서 개발했습니다. 음성 인식은 Codex의 받아쓰기를 사용합니다.
+**Press + to dictate. Press + again to put the text in Codex.** Review the draft before you send it, or give a headset button permission to send.
 
-| 버튼 | 동작 |
+[English](README.md) · [한국어](README.ko.md) · [日本語](README.ja.md)　|　[Releases](https://github.com/pym505/codex-headset-control/releases) · [Privacy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
+**v0.1.0 beta** · Windows x64 · .NET Framework 4.8 · MIT
+
+An independent utility for the Windows Codex desktop app. **Codex must use the Korean interface.** Setup is in English. Dictation runs in Codex, so the utility needs no separate API key.
+
+![Simulated headset controls and the corresponding Codex draft](docs/demo.gif)
+
+*Simulated example. Sending and full-draft clearing require separate opt-ins.*
+
+## Default controls
+
+| Press once | What happens |
 | --- | --- |
-| ＋ 한 번 | Codex 창을 앞으로 가져와 녹음을 시작합니다. 다시 누르면 녹음을 끝내고 텍스트로 변환합니다. |
-| − 한 번 | 녹음 중에는 녹음을 취소합니다. 평소에는 맨 앞에 열린 Codex의 메시지 입력창을 전부 비웁니다. 직접 타이핑하거나 수정한 글과 받아쓴 글이 모두 지워집니다. 변환 중 누르면 같은 입력창에 받아쓰기 결과가 나타날 때까지 최대 8초 기다립니다. |
-| 가운데 한 번 | 입력창이 비어 있으면 Tab으로 추천을 수락합니다. 추천이 없으면 일반 Tab처럼 포커스가 이동할 수 있습니다. |
-| 가운데 한 번, 글이 있을 때 | 직접 입력하거나 수정한 글도 활성화된 전송 버튼으로 보냅니다. 진행 중인 작업에서는 ‘현재 작업 조정’이 실행될 수 있습니다. |
-| 녹음 종료 직후 가운데 한 번 | 변환이 끝나는 대로 같은 입력창의 새 결과를 한 번 보냅니다. 최대 8초간 기다립니다. |
-| 녹음 중 다음 곡 / 이전 곡 | 다음 곡은 녹음 종료, 이전 곡은 취소입니다. Y3에서 한 번 누르는 음량 신호가 사라질 때 ＋ 또는 −를 빠르게 두 번 누르는 보조 조작입니다. |
-| F8 | Codex가 앞에 있을 때 녹음 시작과 종료를 전환합니다. |
+| **Volume +** | Bring the open Codex window forward and start dictation. Press again to finish and transcribe. |
+| **Volume −** | Cancel dictation. An existing draft stays intact unless you enable clearing. |
+| **Center** (Play/Pause) | In an empty draft, press Tab to accept a suggestion. Tab may move focus if there is no suggestion. Sending is off by default. |
+| **F8** | Toggle dictation while Codex is in front. |
 
-전송은 Codex가 맨 앞에 있을 때만 동작합니다. 글이 이미 보이지만 입력창이 읽기 전용이거나 전송 버튼이 준비 중이면 최대 0.5초 동안 같은 입력창과 초안인지 다시 확인합니다. 전송 버튼을 한 번 실행하면 재시도하지 않습니다. 녹음 중 다음·이전 곡 신호는 Codex가 앞에 있고 녹음 중지와 취소 버튼이 모두 보일 때만 처리합니다. 다른 키보드의 미디어 키도 같은 신호로 들어올 수 있습니다. 변환 대기 중 창 전환, 키보드 입력, 마우스 클릭·스크롤, 새 녹음 또는 시간 초과가 발생하면 예약한 전송이나 삭제를 중단합니다. 마우스 이동은 허용합니다. 예약 중에만 Windows 입력 이벤트의 종류와 마우스 버튼 상태를 확인하며 키 내용은 읽거나 기록하지 않습니다. 안전하게 내용을 확인하려면 글자가 나타난 다음 가운데 버튼을 누르세요.
+## First run
 
-## Windows에서 빌드
+1. Connect one headset. Open Codex in Korean and check its **음성 입력** button with a disposable draft. If the microphone is wrong, see [Audio routing](#audio-routing).
+2. From [Releases](https://github.com/pym505/codex-headset-control/releases), download `Codex-Headset-Control-v0.1.0-win-x64.zip`, extract the entire ZIP to a writable local folder and run `CodexHeadsetControl.exe`. No installer or reboot is required. If the beta asset is unavailable, [build from source](CONTRIBUTING.md).
+3. **1 Device** — Select the same headset under **Microphone** and **Stereo output**. Choose **Hands-free output** only if Windows lists a separate call output. Check **Device name**. For Bluetooth, use the paired name. Do not select the PC speakers here. For a KIMOKU Y3, try **Use Y3 preset** and double-check the devices. Use **Refresh** after reconnecting.
+4. **2 Buttons** — Pause other media and choose **Start test**. Tap +, − and Center separately, waiting for each result. If the volume step is stable, choose **Use measured step** to set the range, then **Stop test**. Testing checks incoming signals without starting dictation, deleting a draft or sending a message. Other media players may still react.
+5. **3 Options** — Leave sending and clearing off for the first test. Select **Save**. Try **+ → speak → +** and check that text appears in Codex. Try **+ → −** to cancel a second recording.
 
-64비트 Windows, .NET Framework 4.8 개발자 팩, Windows 10 또는 11 SDK와 PowerShell을 사용합니다. 저장소 루트에서 실행하세요.
+Reopen **Settings** from the tray, or exit and run `CodexHeadsetControl.exe --settings`. On **2 Buttons**, map each button to **Toggle dictation**, **Cancel / Clear**, **Suggest / Send** or **Off**.
 
-```powershell
-.\build.ps1 -Test
-.\build.ps1 -Devices
-.\bin\Y3Voice.exe
-```
+Turn off **Accept suggestions in an empty draft** if you do not want the Tab shortcut.
 
-기존 Windows 예약 작업과 호환되도록 실행 파일 이름은 `Y3Voice.exe`로 유지합니다. 트레이에서 종료할 수 있습니다. 다시 빌드할 때는 해당 폴더의 실행 파일을 먼저 종료하세요.
+### Before enabling send or clear
 
-Codex를 실행할 때 자동으로 시작하려면 Windows 로컬 경로에 빌드한 뒤 `.\Register-CodexStart.ps1`을 한 번 실행합니다. 다른 설치 폴더가 있으면 `-Directory`로 지정합니다. 현재 사용자의 대화형 세션에 `Y3Voice-On-Codex` 작업을 등록합니다. 기존 작업은 덮어쓰지 않습니다. 작업 스케줄러에서 사용 중지할 수 있습니다. 데스크톱 앱의 패키지 ID나 시작 이벤트가 달라지면 등록 조건도 바꿔야 합니다.
+- **Allow sending messages** can submit typed or edited text in the foreground Codex window. During a task, this can invoke **현재 작업 조정**. **Allow clearing the whole draft** erases the entire draft, including typed text. Test with disposable text.
+- Just after stopping, an enabled action can wait up to 8 seconds for the transcript in the same editor. Typing, clicking, scrolling or switching windows cancels the wait. Moving the pointer alone is allowed. Wait for the draft to appear if you want to review it first.
+- If text is already visible while the editor is read-only or Send is unavailable, the utility checks for up to 0.5 seconds that the same draft is ready. It never retries an already invoked send.
+- Windows can also deliver Play/Pause from a keyboard or media panel. Adjusting the selected headset’s volume in Windows can look like a button press. Leave risky actions disabled if you share controls.
 
-## 헤드셋 등록
+### Audio routing
 
-1. 사용할 헤드셋을 연결하고 `.\build.ps1 -Devices`로 활성 오디오 장치 이름을 확인합니다.
-2. `Copy-Item .\bin\headsets.xml .\bin\headsets.local.xml`을 최초 한 번 실행합니다. 이후 개인 설정은 이 로컬 파일에서만 수정합니다.
-3. 로컬 파일에 아래처럼 기기를 등록하고 `active`를 해당 기기의 `name`으로 바꿉니다. 기본값은 `Y3`입니다. 프로필은 한 번에 하나만 활성화됩니다.
-4. 프로그램을 종료했다가 다시 엽니다. Codex 앞에서 녹음과 취소를 먼저 시험합니다. 전송을 시험할 때는 실제로 보낼 내용을 확인하세요.
+Selecting a headset identifies the controls. **Codex opens the microphone.** The utility leaves Windows default audio devices unchanged. To keep using a laptop mic in meetings, keep it as the default and communications input. In Windows **Settings → System → Sound → Volume mixer**, select the headset as the input for Codex if available. It may appear as **ChatGPT**. Verify the mic in your meeting app separately. You can keep your usual PC speakers as output.
 
-```xml
-<headsets active="My Headset">
-  <headset name="My Headset" capture="My Headset Hands-Free"
-           stereo="My Headset" handsFree="My Headset Hands-Free"
-           minStep="0.04" maxStep="0.06" />
-</headsets>
-```
+### Compatibility and troubleshooting
 
-- `capture`는 마이크, `stereo`는 일반 출력, `handsFree`는 통화 중 출력 이름입니다. 통화 출력이 따로 없으면 `handsFree`를 생략합니다. 이름은 대소문자를 무시해 전체 일치로 찾습니다. 이름이 겹치면 해당 PC의 장치 ID를 로컬 설정에만 쓸 수 있습니다.
-- `minStep`과 `maxStep`은 한 번 누를 때 Windows에서 관측되는 음량 변화의 절댓값입니다. 5%p씩 바뀌는 제품은 0.05 근처로 설정합니다. 다른 모델의 실제 신호는 별도 확인이 필요합니다.
-- `keepAlive`는 선택한 블루투스 기기에 주기적으로 서비스 정보를 요청합니다. `recenter`는 버튼을 계속 감지할 수 있게 대기 중 해당 헤드셋의 출력 음량을 범위 안으로 되돌립니다. `syncCall`은 녹음을 시작해 통화 모드로 전환할 때 해당 헤드셋의 통화 출력 음량을 한 번 조정합니다. 이 세 설정은 생략하면 꺼지며 기본 Y3 프로필에서만 켜져 있습니다. 헤드셋으로 소리를 들을 때는 `recenter`와 `syncCall`을 끄세요.
+| Symptom | What to try |
+| --- | --- |
+| Missing device or no response | Reconnect, disconnect other active headsets or Bluetooth audio devices, then use **Refresh**. Control can stop when devices conflict. |
+| A tap is missed | Test each button. Check the hands-free output and try again away from the volume limits. Use F8 or Codex’s on-screen controls if a press is missed. |
+| Center pauses a video | Bring Codex forward. A browser can own the media session. Avoid repeated presses when sending is enabled. |
+| Tests work but Codex does nothing | Check the Korean app interface and microphone permission. A Codex update can change the accessible button names. |
 
-## 범위와 주의점
+Windows must identify the device as Bluetooth audio or as USB headphones, a USB headset or a USB microphone. USB speakers are excluded.
 
-- 이 도구는 기본 마이크나 스피커를 바꾸지 않습니다. 마이크는 Codex가 열며, 연결 유지 자체는 녹음을 시작하지 않습니다. Codex에서만 헤드셋 마이크를 사용하려면 Windows의 일반·통신 기본 입력을 내장 마이크로 두고, 설정 → 시스템 → 소리 → 볼륨 믹서에서 Codex 앱의 입력만 헤드셋으로 지정하세요. 이 앱은 Windows에서 ChatGPT로 표시될 수 있습니다. 회의 앱이 자체 마이크를 지정했다면 그 앱에서도 기본값이나 내장 마이크를 선택하세요.
-- 헤드셋 자체의 출력 음량 변화가 Windows에 나타나야 ＋와 −를 감지할 수 있습니다. 이어폰 내부에서만 볼륨이 변하거나 일반 키보드 신호만 보내는 모델은 지원하지 않습니다. Codex가 앞에 있을 때 Windows에서 해당 헤드셋의 출력 음량을 한 칸 내려도 − 버튼으로 인식해 초안이 지워질 수 있습니다.
-- Windows의 재생·일시정지 이벤트에는 물리 장치 정보가 없습니다. 등록한 마이크가 없거나 다른 활성 블루투스 오디오 장치 또는 헤드셋이 함께 감지되면 제어를 중단합니다. 그래도 키보드 재생 키와 시스템 미디어 패널 같은 입력은 구분되지 않아 전송을 유발할 수 있습니다. 민감한 작업에서는 트레이에서 종료하세요.
-- Windows 미디어 제어권은 다른 플레이어가 잠시 가져갈 수 있습니다. Codex가 앞에 있을 때만 다시 확보합니다. Codex의 한국어 접근성 레이블이나 앱 식별자가 바뀌면 수정이 필요할 수 있습니다.
-- `build.ps1 -Test`는 기기 선택과 음량 신호 조건을 검사합니다. 실제 Y3 연결 상태는 기본 설정에서 `.\bin\Tests.exe .\bin\headsets.xml --probe`로 읽기 전용 확인이 가능합니다. 이 검사는 녹음하거나 메시지를 보내지 않습니다.
+**KIMOKU Y3** is the development device. Some taps can be missed when switching Bluetooth audio modes. Other models are unverified. Volume buttons must change an output level visible to Windows. Local-only controls cannot be detected this way.
+
+**Keep Bluetooth connected** requests service information periodically. **Recenter headset volume** and **Sync hands-free volume** can change headset output levels. Keep both off if you listen through the headset.
+
+## Privacy, startup and removal
+
+Settings are stored beside the executable in `headsets.local.xml`. Keep this file private. For details on draft access and input events, see [Security and privacy](SECURITY.md).
+
+**Start with Codex** creates a scheduled task for the current Windows user. It is optional. Before moving or removing the folder, turn it off and save, then quit from the tray. Delete the extracted folder to remove the utility and local settings. The utility leaves an existing legacy startup task in place. Verify its executable path before changing it.
+
+## Roadmap
+
+Test more headsets, improve handling of Bluetooth mode changes, and add support for other Codex display languages. [Hardware reports](CONTRIBUTING.md) with separate idle and dictation results are especially useful.
+
+[MIT license](LICENSE) · This community project is independent of OpenAI.

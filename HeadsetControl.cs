@@ -10,6 +10,11 @@ using Windows.Media;
 using Windows.Media.Playback;
 using Microsoft.Win32;
 
+[assembly: System.Reflection.AssemblyTitle("Codex Headset Control")]
+[assembly: System.Reflection.AssemblyProduct("Codex Headset Control")]
+[assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-beta")]
+
 [ComImport,Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MM {}
 [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface EnumDevices{
  void EnumAudioEndpoints();
@@ -225,7 +230,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             }
         } catch (Exception ex) { if(verify) Console.WriteLine(ex.GetType().Name); }
     }
-    sealed class Level : IDisposable {
+    internal sealed class Level : IDisposable {
         string id;
         EndpointVolume endpoint;
         float previous;
@@ -241,6 +246,10 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         }
         public void Bind(string guid) { Dispose(); id=guid==null ? null : "{0.0.0.00000000}.{"+guid+"}"; }
         public int Read(IntPtr window, bool stopping) {
+            int direction=profile.Direction(Sample(window),stopping);
+            return direction==0 ? 0 : direction>0 ? ToggleKey : DeleteKey;
+        }
+        public float Sample(IntPtr window) {
             if(id==null) return 0;
             try {
                 if (endpoint==null) {
@@ -266,9 +275,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 float diff=current-previous;
                 previous=current;
                 if (Math.Abs(diff)<0.0001f) return 0;
-                if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" "+id.Substring(18,8)+" "+current+" delta "+diff);
-                int direction=profile.Direction(diff,stopping);
-                return direction==0 ? 0 : direction>0 ? ToggleKey : DeleteKey;
+                if (verify) Console.WriteLine("Volume step "+diff);
+                return diff;
             } catch (COMException) { Dispose(); return 0; }
         }
         public void Dispose() {
@@ -299,6 +307,22 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if(Math.Abs(stereo.Last-handsFree.Last)>=0.003f) return;
         syncCallAfter=0;
         handsFree.Recenter(HeadsetProfile.CallBaseline(handsFree.Last));
+    }
+    internal static int Map(string action) {
+        switch(action) {
+            case "toggle": return ToggleKey;
+            case "cancel": return DeleteKey;
+            case "center": return PlayPause;
+            default: return 0;
+        }
+    }
+    long centerAfter;
+    void CenterButton() {
+        if(closing || !media || clock.ElapsedMilliseconds<centerAfter || !Current(target,PlayPause)) return;
+        int action=Map(profile.CenterAction);
+        if(action==0) return;
+        centerAfter=clock.ElapsedMilliseconds+300;
+        Press(action);
     }
     void ReadKeys(bool connected) {
         if (connected!=online) {
@@ -334,6 +358,14 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             // Leave room for the next tap. Never touch the default PC speaker.
             if (stereo.Last>0.78f || stereo.Last<0.15f) stereo.Recenter(40/127f);
             if (handsFree.Last<0.21f || handsFree.Last>0.81f) handsFree.Recenter(0.6f);
+        }
+        if(key!=0) key=Map(key==ToggleKey ? profile.PlusAction : profile.MinusAction);
+        if(key==PlayPause) {
+            if(clock.ElapsedMilliseconds>=volumeAfter && Current(target,PlayPause)) {
+                volumeAfter=clock.ElapsedMilliseconds+300;
+                Press(key);
+            }
+            return;
         }
         if(key==0 || (clock.ElapsedMilliseconds<volumeAfter &&
                 !(key==DeleteKey && allowQuickClear && undoUntil!=0))) return;
@@ -592,7 +624,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     void ClearComposer(IntPtr h,AutomationElement root,bool queued) {
         var add=Composer(root);
         var edit=Editor(add);
-        if(edit==null || test || verify) return;
+        if(edit==null || test || verify || !profile.AllowClear) return;
         var value=(ValuePattern)edit.GetCurrentPattern(ValuePattern.Pattern);
         string id=Identity(edit), draft=Value(edit);
         if(draft.Length==0) return;
@@ -619,7 +651,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         }
         if (string.IsNullOrWhiteSpace(draft)) {
             // Let Codex accept its own suggestion. This press can never invoke Send.
-            if (test || verify || !Current(h,PlayPause) || Control.ModifierKeys != Keys.None) return;
+            if (!profile.AcceptSuggestion || test || verify || !Current(h,PlayPause) || Control.ModifierKeys != Keys.None) return;
             if (!edit.Current.HasKeyboardFocus) edit.SetFocus();
             if (Identity(Editor(add)) != id || !string.IsNullOrWhiteSpace(Value(edit)) ||
                 !edit.Current.HasKeyboardFocus || Control.ModifierKeys != Keys.None || !Current(h,PlayPause)) return;
@@ -630,6 +662,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         }
         var box = TreeWalker.ControlViewWalker.GetParent(add);
         if (box == null) return;
+        if(!profile.AllowSend) return;
         var send=cachedSend;
         try {
             if(send!=null && (send.Current.IsOffscreen || !send.Current.IsEnabled ||
@@ -709,14 +742,23 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         catch(Exception) { cachedAdd=null; }
     }
     bool trackKeys, nextRegistered, previousRegistered;
+    internal static int TrackAction(string action) {
+        int mapped=Map(action);
+        return mapped==ToggleKey || mapped==DeleteKey ? mapped : 0;
+    }
     void SetTrackKeys(bool enabled) {
         if(enabled==trackKeys) return;
         trackKeys=enabled;
         var controls=player.SystemMediaTransportControls;
-        controls.IsNextEnabled=controls.IsPreviousEnabled=enabled;
+        controls.IsNextEnabled=enabled && TrackAction(profile.PlusAction)!=0;
+        controls.IsPreviousEnabled=enabled && TrackAction(profile.MinusAction)!=0;
+        if(profile.CenterAction=="off") {
+            controls.IsEnabled=controls.IsNextEnabled || controls.IsPreviousEnabled;
+            controls.PlaybackStatus=controls.IsEnabled ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Closed;
+        }
         if(enabled) {
-            nextRegistered=RegisterHotKey(Handle,NextTrack,0x4000,NextTrack);
-            previousRegistered=RegisterHotKey(Handle,PreviousTrack,0x4000,PreviousTrack);
+            nextRegistered=controls.IsNextEnabled && RegisterHotKey(Handle,NextTrack,0x4000,NextTrack);
+            previousRegistered=controls.IsPreviousEnabled && RegisterHotKey(Handle,PreviousTrack,0x4000,PreviousTrack);
         } else {
             if(nextRegistered) UnregisterHotKey(Handle,NextTrack);
             if(previousRegistered) UnregisterHotKey(Handle,PreviousTrack);
@@ -726,12 +768,13 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     void RecordingCommand(IntPtr h,int key) {
         // The headset may send media keys instead of volume steps in hands-free mode.
         // Never turn a delayed notification into a new recording or a draft deletion.
-        if(voiceWindow!=h || !Current(h,PlayPause)) return;
+        int action=TrackAction(key==NextTrack ? profile.PlusAction : profile.MinusAction);
+        if(action==0 || voiceWindow!=h || !Current(h,PlayPause)) return;
         var root=AutomationElement.FromHandle(h);
         var stop=One(root,"음성 입력 중지",null);
         if(stop==null || One(root,"받아쓰기 취소",stop)==null) return;
         DropQueue();
-        if(key==NextTrack) EndVoice(h,ToggleKey,stop);
+        if(action==ToggleKey) EndVoice(h,ToggleKey,stop);
         else CancelRecording(h,root);
         if(voiceWindow==IntPtr.Zero) volumeAfter=clock.ElapsedMilliseconds+300;
     }
@@ -744,10 +787,12 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 return;
             }
             if (key == PlayPause) {
+                if(!profile.AllowSend && !profile.AcceptSuggestion) return;
                 if(clearWhenReady) DropQueue();
                 if(clock.ElapsedMilliseconds<nextSend) return;
                 if (voiceWindow==h && clock.ElapsedMilliseconds-lastPress>=300) ReconcileComposer(h);
                 if(recording && online) { ReadKeys(true); DispatchKey(); }
+                if(!profile.AllowSend && (recording || (undoUntil!=0 && transcript==null))) return;
                 if((undoUntil!=0 && transcript==null) || (stopUntil!=0 && recording)) {
                     if(actionUntil==0 && sourceEditor!=null && pendingKey==0 && WatchInput(true))
                         actionUntil=clock.ElapsedMilliseconds+8000;
@@ -778,7 +823,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             var root=AutomationElement.FromHandle(h);
             if (key==DeleteKey) {
                 if(voiceWindow==h) CancelRecording(h,root);
-                else if(!recording && voiceWindow==IntPtr.Zero) {
+                else if(profile.AllowClear && !recording && voiceWindow==IntPtr.Zero) {
                     if(undoUntil!=0 && transcript==null) {
                         if(sourceEditor==null || !WatchInput(true)) return;
                         clearWhenReady=true;
@@ -841,7 +886,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if (m.Msg == 0x312) {
             int key = m.WParam.ToInt32();
             if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" key "+key);
-            if (key == F8 || key == PlayPause || (trackKeys && (key==NextTrack || key==PreviousTrack))) Press(key);
+            if(key==PlayPause) CenterButton();
+            else if(!closing && (key==F8 || (trackKeys && (key==NextTrack || key==PreviousTrack)))) Press(key);
         } else base.WndProc(ref m);
     }
     Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager sessions;
@@ -861,7 +907,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     }
     async void KeepTransport() {
         // Another player can take the media button after the window was activated.
-        if(!media || sessions==null || clock.ElapsedMilliseconds<checkOwnerAfter) return;
+        if(profile.CenterAction=="off" || !media || sessions==null || clock.ElapsedMilliseconds<checkOwnerAfter) return;
         checkOwnerAfter=clock.ElapsedMilliseconds+120;
         try {
             var current=sessions.GetCurrentSession();
@@ -900,18 +946,18 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             var controls = player.SystemMediaTransportControls;
             // Hold the transport while ChatGPT is foreground, including after a send.
             // Otherwise a repeated Play/Pause can be delivered to the browser.
-            if (enable) centerKey=RegisterHotKey(Handle,PlayPause,0x4000,PlayPause);
+            if (enable && profile.CenterAction!="off") centerKey=RegisterHotKey(Handle,PlayPause,0x4000,PlayPause);
             else if (centerKey) { UnregisterHotKey(Handle,PlayPause); centerKey=false; }
-            controls.IsEnabled = enable;
-            controls.PlaybackStatus = enable ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Closed;
+            controls.IsEnabled = enable && profile.CenterAction!="off";
+            controls.PlaybackStatus = controls.IsEnabled ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Closed;
         }
         DispatchKey();
         FinishWhenReady();
         PreloadStop();
         RecoverIdle();
         SetTrackKeys(media && voiceWindow==target && !test);
-        KeepTransport();
-        if (sessions==null && media && undoUntil!=0 && !claimedDraft) {
+        if(profile.CenterAction!="off") KeepTransport();
+        if (profile.CenterAction!="off" && sessions==null && media && undoUntil!=0 && !claimedDraft) {
             // Reclaim the session once if a web player started after the window was activated.
             var controls=player.SystemMediaTransportControls;
             controls.PlaybackStatus=MediaPlaybackStatus.Paused;
@@ -919,9 +965,10 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             claimedDraft=true;
         }
         if(undoUntil==0) claimedDraft=false;
-        icon.Text = !active ? profile.Name+" · + 녹음/종료 · − 삭제 · 가운데 자동완성/전송" :
-            "ChatGPT " + (keyboard ? "F8" : "F8 사용 불가") + " · "+profile.Name+(media ? " 연결됨" : " 연결 끊김");
+        icon.Text=profile.Name+" · "+(!connected ? "Headset unavailable" :
+            active ? "Codex active" : "Waiting for Codex");
     }
+    bool showSettings;
     HeadsetControl(bool dry) {
         test = dry;
         CreateHandle(new CreateParams { Caption = "Y3ChatGPTVoice" });
@@ -930,14 +977,14 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         var controls = player.SystemMediaTransportControls;
         controls.IsEnabled = false;
         controls.IsNextEnabled = controls.IsPreviousEnabled = false;
-        controls.IsPlayEnabled = controls.IsPauseEnabled = true;
+        controls.IsPlayEnabled = controls.IsPauseEnabled = profile.CenterAction!="off";
         controls.DisplayUpdater.Type = MediaPlaybackType.Music;
         controls.DisplayUpdater.MusicProperties.Title = profile.Name+" · Codex 음성 입력";
         controls.DisplayUpdater.Update();
         controls.ButtonPressed += (s,e) => {
             if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" SMTC "+e.Button);
             if (e.Button == SystemMediaTransportControlsButton.Play || e.Button == SystemMediaTransportControlsButton.Pause)
-                ui.Post(_ => Press(PlayPause),null);
+                ui.Post(_ => CenterButton(),null);
             else if(e.Button==SystemMediaTransportControlsButton.Next || e.Button==SystemMediaTransportControlsButton.Previous) {
                 int key=e.Button==SystemMediaTransportControlsButton.Next ? NextTrack : PreviousTrack;
                 ui.Post(_ => { if(trackKeys && !closing) Press(key); },null);
@@ -945,9 +992,17 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         };
         icon.Icon = SystemIcons.Information;
         maintain=profile.KeepAlive;
-        var keep = new MenuItem(profile.Name+" 연결 유지") { Checked = maintain };
+        var keep = new MenuItem("Keep Bluetooth connected") { Checked = maintain };
         keep.Click += (s,e) => { maintain = !maintain; keep.Checked = maintain; };
-        icon.ContextMenu = new ContextMenu(new [] { keep, new MenuItem(profile.Name+" 음성 입력 종료", (s,e) => Application.Exit()) });
+        var settings=new MenuItem("Settings...", (s,e) => {
+            if(recording || voiceWindow!=IntPtr.Zero || actionUntil!=0) {
+                icon.ShowBalloonTip(2500,"Headset Control","Finish dictation first.",ToolTipIcon.Info);
+                return;
+            }
+            showSettings=true;
+            Application.ExitThread();
+        });
+        icon.ContextMenu = new ContextMenu(new [] { settings, keep, new MenuItem("Quit", (s,e) => Application.ExitThread()) });
         if (!dry) {
             WatchTransport();
             new Thread(KeepLink) { IsBackground=true }.Start();
@@ -972,23 +1027,56 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         icon.Dispose();
         DestroyHandle();
     }
+    static bool Configure(string local) {
+        using(var form=new SetupForm(profile)) {
+            while(form.ShowDialog()==DialogResult.OK) {
+                var next=form.Result;
+                bool old=profile!=null && profile.AutoStart;
+                bool changed=old!=next.AutoStart;
+                try {
+                    if(changed) changed=CodexStartup.Set(next.AutoStart);
+                    try { next.Save(local); }
+                    catch {
+                        if(changed) CodexStartup.Set(old);
+                        throw;
+                    }
+                    profile=next;
+                    return true;
+                } catch(Exception ex) {
+                    MessageBox.Show("Could not save settings. Extract to a writable folder and check startup permissions.\n"+ex.Message,
+                        "Codex Headset Control",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                }
+            }
+        }
+        return profile!=null;
+    }
     [STAThread] static void Main(string[] args) {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
         bool first;
         using (var guard = new Mutex(true,@"Local\Y3ChatGPTVoice",out first)) {
-            if (!first) return;
-            verify = args.Length == 1 && args[0] == "--verify";
-            bool dry = args.Length == 1 && args[0]=="--test";
-            try {
-                string folder=AppDomain.CurrentDomain.BaseDirectory;
-                string local=System.IO.Path.Combine(folder,"headsets.local.xml");
-                profile=HeadsetProfile.Load(System.IO.File.Exists(local) ? local : System.IO.Path.Combine(folder,"headsets.xml"));
-            } catch(Exception ex) {
-                MessageBox.Show(ex.Message,"Codex Headset Control",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            bool settings=args.Length==1 && args[0]=="--settings";
+            if(!first) {
+                if(settings) MessageBox.Show("Use Settings in the running tray app, or quit the other copy first.","Codex Headset Control");
                 return;
             }
-            using (var app = new HeadsetControl(dry)) {
-                if (dry) app.Check();
-                else Application.Run();
+            verify = args.Length == 1 && args[0] == "--verify";
+            bool dry = args.Length == 1 && args[0]=="--test";
+            string folder=AppDomain.CurrentDomain.BaseDirectory;
+            string local=System.IO.Path.Combine(folder,"headsets.local.xml");
+            try {
+                if(System.IO.File.Exists(local)) profile=HeadsetProfile.Load(local);
+                else if(dry) profile=HeadsetProfile.Load(System.IO.Path.Combine(folder,"headsets.xml"));
+            } catch(Exception) {
+                MessageBox.Show("Invalid local settings. Select your headset again.","Codex Headset Control");
+            }
+            for(;;) {
+                if((settings || profile==null) && !Configure(local)) return;
+                using (var app = new HeadsetControl(dry)) {
+                    if(dry) app.Check(); else Application.Run();
+                    if(!app.showSettings) return;
+                }
+                settings=true;
             }
         }
     }

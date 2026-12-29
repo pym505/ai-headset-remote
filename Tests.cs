@@ -11,6 +11,8 @@ static class Tests {
     static void Main(string[] args) {
         var p=HeadsetProfile.Load(args[0]);
         Check(p.Name=="Y3" && p.KeepAlive && p.Recenter && p.SyncCall,"explicit Y3 default");
+        Check(!p.AllowSend && !p.AllowClear && p.AcceptSuggestion && !p.AutoStart,"destructive actions opt in");
+        Check(p.PlusAction=="toggle" && p.MinusAction=="cancel" && p.CenterAction=="center","default bindings");
         Check(HeadsetProfile.CallBaseline(1f)<0.8f && HeadsetProfile.CallBaseline(0.6f)<0.6f &&
               HeadsetProfile.CallBaseline(0f)>0.2f,"call baseline leaves volume headroom");
         Check(p.Direction(8f/127,false)==1 && p.Direction(-1f/15,true)==-1,"standard taps");
@@ -20,6 +22,13 @@ static class Tests {
         Check(!HeadsetControl.Interrupts(0,0) && HeadsetControl.Interrupts(0,1) &&
               HeadsetControl.Interrupts(0,0x400) && HeadsetControl.Interrupts(1,0),
               "only pointer movement leaves a queued action intact");
+        Check(!HeadsetProfile.HeadsetEndpoint("HDAUDIO",1) && !HeadsetProfile.HeadsetEndpoint("ROOT",4) &&
+              !HeadsetProfile.HeadsetEndpoint("USB",1) && HeadsetProfile.HeadsetEndpoint("BTHHFENUM",5) &&
+              HeadsetProfile.HeadsetEndpoint("USB",3),"speaker and built-in endpoints rejected");
+        Check(HeadsetControl.TrackAction("off")==0 && HeadsetControl.TrackAction("toggle")==175 &&
+              HeadsetControl.TrackAction("cancel")==174 && HeadsetControl.TrackAction("center")==0,
+              "independent track fallback never sends");
+        Check(HeadsetControl.Map("off")==0 && HeadsetControl.Map("center")==179,"center remapping");
         var devices=new Dictionary<string,string>{{"a","Y3"},{"b","Y30"}};
         Check(HeadsetProfile.Match(devices,"Y3")=="a" && HeadsetProfile.Match(devices,"Y")==null,"exact device name");
         devices.Add("c","Y3");
@@ -29,7 +38,17 @@ static class Tests {
         Check(p.Conflicts("Render","other","BTHENUM",1) && p.Conflicts("Capture","other","USB",5),"competing headset blocks control");
         string file=Path.GetTempFileName();
         try {
+            p.AllowSend=true; p.AcceptSuggestion=false; p.MinusAction="off";
+            p.Save(file);
+            var local=HeadsetProfile.Load(file);
+            Check(local.AllowSend && !local.AllowClear && !local.AcceptSuggestion && local.MinusAction=="off" &&
+                local.Capture==p.Capture && local.Stereo==p.Stereo && local.MinStep==p.MinStep,"local profile round trip");
             var doc=new XmlDocument();
+            doc.Load(file);
+            ((XmlElement)doc.SelectSingleNode("//headset")).SetAttribute("plusAction","invalid");
+            doc.Save(file);
+            try { HeadsetProfile.Load(file); throw new Exception("invalid binding accepted"); }
+            catch(InvalidDataException) { Check(true,"invalid binding rejected"); }
             doc.Load(args[0]);
             doc.DocumentElement.SetAttribute("active","Example USB");
             doc.Save(file);

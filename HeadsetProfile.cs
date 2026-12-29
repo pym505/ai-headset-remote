@@ -8,7 +8,46 @@ using Microsoft.Win32;
 sealed class HeadsetProfile {
     public string Name, Capture, Stereo, HandsFree;
     public bool KeepAlive, Recenter, SyncCall;
-    public float MinStep, MaxStep;
+    public float MinStep=0.052f, MaxStep=0.081f;
+    public bool AllowSend, AllowClear, AutoStart, AcceptSuggestion=true;
+    public string PlusAction="toggle", MinusAction="cancel", CenterAction="center";
+    static string ActionName(XmlElement e,string key,string fallback) {
+        if(!e.HasAttribute(key)) return fallback;
+        string action=e.GetAttribute(key);
+        if(action=="toggle" || action=="cancel" || action=="center" || action=="off") return action;
+        throw new InvalidDataException("Unknown button action.");
+    }
+    public void Save(string path) {
+        var doc=new XmlDocument();
+        var root=doc.CreateElement("headsets");
+        doc.AppendChild(root);
+        root.SetAttribute("active",Name);
+        var e=doc.CreateElement("headset");
+        root.AppendChild(e);
+        e.SetAttribute("name",Name);
+        e.SetAttribute("capture",Capture);
+        e.SetAttribute("stereo",Stereo);
+        e.SetAttribute("handsFree",HandsFree);
+        e.SetAttribute("minStep",MinStep.ToString("R",CultureInfo.InvariantCulture));
+        e.SetAttribute("maxStep",MaxStep.ToString("R",CultureInfo.InvariantCulture));
+        e.SetAttribute("plusAction",PlusAction);
+        e.SetAttribute("minusAction",MinusAction);
+        e.SetAttribute("centerAction",CenterAction);
+        e.SetAttribute("keepAlive",XmlConvert.ToString(KeepAlive));
+        e.SetAttribute("recenter",XmlConvert.ToString(Recenter));
+        e.SetAttribute("syncCall",XmlConvert.ToString(SyncCall));
+        e.SetAttribute("allowSend",XmlConvert.ToString(AllowSend));
+        e.SetAttribute("allowClear",XmlConvert.ToString(AllowClear));
+        e.SetAttribute("acceptSuggestion",XmlConvert.ToString(AcceptSuggestion));
+        e.SetAttribute("autoStart",XmlConvert.ToString(AutoStart));
+        string next=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try {
+            doc.Save(next);
+            Load(next);
+            if(File.Exists(path)) File.Replace(next,path,null);
+            else File.Move(next,path);
+        } finally { if(File.Exists(next)) File.Delete(next); }
+    }
     public static HeadsetProfile Load(string path) {
         var doc=new XmlDocument { XmlResolver=null };
         using(var reader=XmlReader.Create(path,new XmlReaderSettings { DtdProcessing=DtdProcessing.Prohibit }))
@@ -21,6 +60,10 @@ sealed class HeadsetProfile {
             var p=new HeadsetProfile {
                 Name=e.GetAttribute("name").Trim(), Capture=e.GetAttribute("capture").Trim(),
                 Stereo=e.GetAttribute("stereo").Trim(), HandsFree=e.GetAttribute("handsFree").Trim(),
+                AllowSend=Flag(e,"allowSend"), AllowClear=Flag(e,"allowClear"), AutoStart=Flag(e,"autoStart"),
+                AcceptSuggestion=!e.HasAttribute("acceptSuggestion") || Flag(e,"acceptSuggestion"),
+                PlusAction=ActionName(e,"plusAction","toggle"), MinusAction=ActionName(e,"minusAction","cancel"),
+                CenterAction=ActionName(e,"centerAction","center"),
                 KeepAlive=Flag(e,"keepAlive"), Recenter=Flag(e,"recenter"), SyncCall=Flag(e,"syncCall"),
                 MinStep=Step(e,"minStep",0.052f), MaxStep=Step(e,"maxStep",0.081f)
             };
@@ -69,7 +112,12 @@ sealed class HeadsetProfile {
         }
         return result;
     }
-    static IEnumerable<KeyValuePair<string,string>> Devices(string flow) {
+    public static Dictionary<string,string> Devices(string flow) {
+        var result=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var pair in Enumerate(flow)) result.Add(pair.Key,pair.Value);
+        return result;
+    }
+    static IEnumerable<KeyValuePair<string,string>> Enumerate(string flow) {
         using(var root=Registry.LocalMachine.OpenSubKey(Audio+flow)) {
             if(root==null) yield break;
             foreach(string id in root.GetSubKeyNames()) {
@@ -113,12 +161,27 @@ sealed class HeadsetProfile {
         } catch(IOException) { return false; }
           catch(UnauthorizedAccessException) { return false; }
     }
+    internal static bool HeadsetEndpoint(string bus,int form) {
+        bool bluetooth=bus.StartsWith("BTH",StringComparison.OrdinalIgnoreCase) ||
+            bus.IndexOf("bluetooth",StringComparison.OrdinalIgnoreCase)>=0;
+        return bluetooth || (bus.StartsWith("USB",StringComparison.OrdinalIgnoreCase) &&
+            (form==3 || form==4 || form==5));
+    }
+    static bool Suitable(string flow,string id) {
+        using(var props=Registry.LocalMachine.OpenSubKey(Audio+flow+@"\{"+id+@"}\Properties")) {
+            return props!=null && HeadsetEndpoint(
+                props.GetValue("{a45c254e-df1c-4efd-8020-67d146a850e0},24","").ToString(),
+                (int)props.GetValue("{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},0",-1));
+        }
+    }
     public bool Resolve() {
         CaptureId=Match(Devices("Capture"),Capture);
         if(CaptureId==null) return false;
         var outputs=new List<KeyValuePair<string,string>>(Devices("Render"));
         StereoId=Match(outputs,Stereo);
         HandsFreeId=HandsFree=="" ? null : Match(outputs,HandsFree);
-        return StereoId!=null && (HandsFree=="" || HandsFreeId!=null) && StereoId!=HandsFreeId;
+        return StereoId!=null && (HandsFree=="" || HandsFreeId!=null) && StereoId!=HandsFreeId &&
+               Suitable("Capture",CaptureId) && Suitable("Render",StereoId) &&
+               (HandsFreeId==null || Suitable("Render",HandsFreeId));
     }
 }

@@ -1,0 +1,42 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Xml;
+
+static class Tests {
+    static void Check(bool condition, string name) {
+        if(!condition) throw new Exception(name);
+        Console.WriteLine("PASS "+name);
+    }
+    static void Main(string[] args) {
+        var p=HeadsetProfile.Load(args[0]);
+        Check(p.Name=="Y3" && p.KeepAlive && p.Recenter,"explicit Y3 default");
+        Check(p.Direction(8f/127,false)==1 && p.Direction(-1f/15,true)==-1,"standard taps");
+        Check(p.Direction(0.1259831f,true)==1 && p.Direction(0.1259831f,false)==0,"coalesced stop only");
+        Check(p.Direction(-0.1259831f,true)==0 && p.Direction(.3f,true)==0,"ignore jumps");
+        var devices=new Dictionary<string,string>{{"a","Y3"},{"b","Y30"}};
+        Check(HeadsetProfile.Match(devices,"Y3")=="a" && HeadsetProfile.Match(devices,"Y")==null,"exact device name");
+        devices.Add("c","Y3");
+        Check(HeadsetProfile.Match(devices,"Y3")==null && HeadsetProfile.Match(devices,"{c}")=="c","ambiguous device rejected");
+        p.StereoId="a"; p.HandsFreeId="b"; p.CaptureId="mic";
+        Check(!p.Conflicts("Render","a","BTHENUM",3) && !p.Conflicts("Render","pc","HDAUDIO",1),"own endpoint and PC speakers");
+        Check(p.Conflicts("Render","other","BTHENUM",1) && p.Conflicts("Capture","other","USB",5),"competing headset blocks control");
+        string file=Path.GetTempFileName();
+        try {
+            var doc=new XmlDocument();
+            doc.Load(args[0]);
+            doc.DocumentElement.SetAttribute("active","Example USB");
+            doc.Save(file);
+            var usb=HeadsetProfile.Load(file);
+            Check(!usb.KeepAlive && !usb.Recenter && usb.HandsFree=="" && usb.Direction(.02f,false)==1 && usb.Direction(.066f,false)==0,"single endpoint profile");
+            doc.DocumentElement.SetAttribute("active","missing");
+            doc.Save(file);
+            try { HeadsetProfile.Load(file); throw new Exception("unexpected default"); }
+            catch(InvalidDataException) { Check(true,"no fallback to another headset"); }
+        } finally { File.Delete(file); }
+        if(args.Length>1 && args[1]=="--probe") {
+            var active=HeadsetProfile.Load(args[0]);
+            Check(active.Resolve() && HeadsetProfile.Active(active.CaptureId) && active.Exclusive(),"selected headset active and exclusive");
+        }
+    }
+}

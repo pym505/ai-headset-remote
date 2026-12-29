@@ -1,0 +1,790 @@
+using Windows.Devices.Bluetooth;
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Automation;
+using System.Windows.Forms;
+using Windows.Media;
+using Windows.Media.Playback;
+using Microsoft.Win32;
+
+[ComImport,Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MM {}
+[ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface EnumDevices{
+ void EnumAudioEndpoints();
+ void DefaultEndpoint(int flow,int role,out Dev device);
+ void GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id,out Dev device); }
+
+[ComImport,Guid("D666063F-1587-4E43-81F1-B948E807363F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface Dev{
+ void Activate(ref Guid i,int c,IntPtr p,[MarshalAs(UnmanagedType.IUnknown)] out object m);void skip();void Id([MarshalAs(UnmanagedType.LPWStr)] out string id);}
+[ComImport,Guid("5CDF2C82-841E-4546-9722-0CF74078229A"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface EndpointVolume{
+ void Register(IVolumeNotice listener);
+ void Unregister(IVolumeNotice listener);
+ void GetChannelCount(out uint count);
+ void SetMasterVolumeLevel(float db,ref Guid context);
+ void Set(float v,ref Guid context);void GetMasterVolumeLevel(out float db);void Get(out float v);
+}
+[ComVisible(true),Guid("657804FA-D6AD-4496-8A60-352752AF4F89"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IVolumeNotice { [PreserveSig] int OnNotify(IntPtr data); }
+[ComVisible(true),ClassInterface(ClassInterfaceType.None)]
+public sealed class VolumeNotice : IVolumeNotice {
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
+    readonly IntPtr window;
+    public VolumeNotice(IntPtr h) { window=h; }
+    public int OnNotify(IntPtr data) {
+        PostMessage(window,0x8011,IntPtr.Zero,IntPtr.Zero);
+        return 0;
+    }
+}
+sealed class HeadsetControl : NativeWindow, IDisposable {
+    const int F8 = 0x77, PlayPause = 0xB3;
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+    readonly NotifyIcon icon = new NotifyIcon();
+    readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 120 };
+    readonly MediaPlayer player = new MediaPlayer();
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    readonly SynchronizationContext ui;
+    IntPtr target, lastForeground;
+    bool keyboard, media, centerKey;
+    long lastPress = -1000;
+    readonly bool test;
+    static bool verify;
+
+    static IntPtr appWindow;
+    static int appPid;
+    static bool IsApp(IntPtr h) {
+        if (h == IntPtr.Zero) return false;
+        int pid;
+        GetWindowThreadProcessId(h, out pid);
+        if (h==appWindow && pid==appPid && pid!=0) return true;
+        try {
+            using (var process = Process.GetProcessById(pid)) {
+                if (!process.ProcessName.Equals("ChatGPT",StringComparison.OrdinalIgnoreCase)) return false;
+                var path = process.MainModule.FileName;
+                bool matches=path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)
+                    + @"\WindowsApps\OpenAI.Codex_",StringComparison.OrdinalIgnoreCase)
+                    && path.EndsWith(@"__2p2nqsd0c76g0\app\ChatGPT.exe",StringComparison.OrdinalIgnoreCase);
+                if(matches){appWindow=h;appPid=pid;}
+                return matches;
+            }
+        } catch (Exception) { return false; }
+    }
+    static HeadsetProfile profile;
+    long nextScan;
+    bool Connected() { return HeadsetProfile.Active(profile.CaptureId); }
+    bool UpdateDevice() {
+        if(online && Connected()) {
+            if(clock.ElapsedMilliseconds<nextScan) return true;
+            nextScan=clock.ElapsedMilliseconds+850;
+            return profile.Exclusive();
+        }
+        if(online || clock.ElapsedMilliseconds<nextScan) return false;
+        nextScan=clock.ElapsedMilliseconds+1200;
+        try {
+            if(!profile.Resolve() || !profile.Exclusive()) return false;
+        } catch(System.IO.IOException) { return false; }
+          catch(UnauthorizedAccessException) { return false; }
+        stereo.Bind(profile.StereoId);
+        handsFree.Bind(profile.HandsFreeId);
+        return true;
+    }
+    // Keep the classic Bluetooth link active without opening an audio stream.
+    // Only query the selected headset while its Windows input endpoint is online.
+    volatile bool maintain = true, closing;
+    static ulong BluetoothAddress() {
+        ulong match=0;
+        using (var devices = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\BTHENUM")) {
+            if (devices == null) return 0;
+            foreach (string name in devices.GetSubKeyNames()) {
+                if (!name.StartsWith("DEV_",StringComparison.OrdinalIgnoreCase) || name.Length != 16) continue;
+                using (var device = devices.OpenSubKey(name)) {
+                    if (device == null) continue;
+                    foreach (string path in device.GetSubKeyNames()) {
+                        using (var instance = device.OpenSubKey(path)) {
+                            if (instance != null && profile.Name.Equals(instance.GetValue("FriendlyName"))) {
+                                ulong candidate=Convert.ToUInt64(name.Substring(4),16);
+                                if(match!=0 && match!=candidate) return 0;
+                                match=candidate;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return match;
+    }
+    void KeepLink() {
+        while (!closing) {
+            try {
+                if (maintain && online && Connected()) {
+                    ulong address = BluetoothAddress();
+                    if (address == 0) { Thread.Sleep(5000); continue; }
+                    using (var device = BluetoothDevice.FromBluetoothAddressAsync(address).AsTask().GetAwaiter().GetResult()) {
+                        while (device != null && device.Name == profile.Name && !closing && maintain && online && Connected() &&
+                            device.ConnectionStatus == BluetoothConnectionStatus.Connected) {
+                            var result = device.GetRfcommServicesAsync(BluetoothCacheMode.Uncached).AsTask().GetAwaiter().GetResult();
+                            foreach (var service in result.Services) service.Dispose();
+                            if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss")+" "+profile.Name+" "+result.Error);
+                            if (result.Error != BluetoothError.Success) break;
+                            Thread.Sleep(4000);
+                        }
+                    }
+                }
+            } catch (Exception) { Thread.Sleep(2000); }
+            Thread.Sleep(700);
+        }
+    }
+    static readonly Condition ButtonCondition = new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button);
+    static AutomationElement One(AutomationElement root, string name, AutomationElement row) {
+        var matches = root.FindAll(TreeScope.Descendants,new AndCondition(ButtonCondition,
+            new PropertyCondition(AutomationElement.NameProperty,name)));
+        AutomationElement match = null;
+        foreach (AutomationElement b in matches) {
+            if (!b.Current.IsEnabled || b.Current.IsOffscreen) continue;
+            var r = b.Current.BoundingRectangle;
+            if (r.IsEmpty) continue;
+            if (row != null) {
+                var a = row.Current.BoundingRectangle;
+                if (r.Top >= a.Bottom || r.Bottom <= a.Top) continue;
+            }
+            if (match != null) return null;
+            match = b;
+        }
+        return match;
+    }
+    static AutomationElement FindVoice(IntPtr h) {
+        var root = AutomationElement.FromHandle(h);
+        var stop = One(root,"음성 입력 중지",null);
+        if (stop != null)
+            return One(root,"받아쓰기 취소",null) == null ? null : stop;
+        var add = One(root,"파일 등 추가",null);
+        if (add == null) return null;
+        var box = TreeWalker.ControlViewWalker.GetParent(add);
+        return box == null ? null : One(box,"음성 입력",add);
+    }
+    void Check() {
+        Console.WriteLine("connected={0} active={1} F8={2} media={3}",Connected(),target!=IntPtr.Zero,keyboard,media);
+        foreach (var p in Process.GetProcessesByName("ChatGPT")) {
+            if (!IsApp(p.MainWindowHandle)) continue;
+            var button = FindVoice(p.MainWindowHandle);
+            Console.WriteLine("ChatGPT button={0}",button==null ? "none" : button.Current.Name);
+        }
+        if (keyboard) {
+            var msg=Message.Create(Handle,0x312,(IntPtr)F8,IntPtr.Zero);
+            WndProc(ref msg);
+            WndProc(ref msg);
+            Thread.Sleep(700);
+            Press(ToggleKey);
+            Press(DeleteKey);
+            Press(PlayPause);
+        }
+    }
+    // Endpoint profiles read volume changes on the selected device.
+    const int ToggleKey=175, DeleteKey=174;
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h,int state);
+    [DllImport("user32.dll")] static extern bool GetPhysicalCursorPos(out Point p);
+    [DllImport("user32.dll")] static extern bool SetPhysicalCursorPos(int x,int y);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
+    static void SelectApp(IntPtr h) {
+        if(IsIconic(h)) ShowWindowAsync(h,9);
+        if(SetForegroundWindow(h) || GetForegroundWindow()==h) return;
+        // Windows may decline foreground activation from a tray process.
+        // Resolve the ChatGPT taskbar button afresh and never click a covered or stale tile.
+        try {
+            var bar=AutomationElement.RootElement.FindFirst(TreeScope.Children,
+                new PropertyCondition(AutomationElement.ClassNameProperty,"Shell_TrayWnd"));
+            if(bar==null) return;
+            var tiles=bar.FindAll(TreeScope.Descendants,new PropertyCondition(
+                AutomationElement.AutomationIdProperty,"Appid: OpenAI.Codex_2p2nqsd0c76g0!App"));
+            if(tiles.Count!=1 || tiles[0].Current.IsOffscreen) return;
+            var r=tiles[0].Current.BoundingRectangle;
+            if(r.IsEmpty || r.Width<10 || r.Height<10) return;
+            var p=new System.Windows.Point((int)(r.Left+r.Width/2),(int)(r.Top+r.Height/2));
+            var hit=AutomationElement.FromPoint(p);
+            if(!Automation.Compare(hit,bar) && !Automation.Compare(hit,tiles[0])) return;
+            foreach(int k in new[]{1,2,4,16,17,18,91,92})if(GetAsyncKeyState(k)<0)return;
+            Point old;
+            if(!GetPhysicalCursorPos(out old) || GetForegroundWindow()==h ||
+                !SetPhysicalCursorPos((int)p.X,(int)p.Y)) return;
+            try {
+                Point pos;
+                if(GetPhysicalCursorPos(out pos) && pos.X==p.X && pos.Y==p.Y &&
+                    tiles[0].Current.BoundingRectangle==r && GetForegroundWindow()!=h)
+                    mouse_event(0x0002|0x0004,0,0,0,UIntPtr.Zero);
+            } finally {
+                Point now;
+                if(GetPhysicalCursorPos(out now) && now.X==p.X && now.Y==p.Y)
+                    SetPhysicalCursorPos(old.X,old.Y);
+            }
+        } catch (Exception ex) { if(verify) Console.WriteLine(ex.GetType().Name); }
+    }
+    sealed class Level : IDisposable {
+        string id;
+        EndpointVolume endpoint;
+        float previous;
+        VolumeNotice listener;
+        public float Last { get { return previous; } }
+        public void Recenter(float target) {
+            if(endpoint==null) return;
+            try {
+                var context=Guid.Empty;
+                endpoint.Set(target,ref context);
+                endpoint.Get(out previous);
+            } catch(COMException){ Dispose(); }
+        }
+        public void Bind(string guid) { Dispose(); id=guid==null ? null : "{0.0.0.00000000}.{"+guid+"}"; }
+        public int Read(IntPtr window, bool stopping) {
+            if(id==null) return 0;
+            try {
+                if (endpoint==null) {
+                    var devices=(EnumDevices)new MM();
+                    Dev d=null;
+                    try {
+                        devices.GetDevice(id,out d);
+                        Guid iid=typeof(EndpointVolume).GUID;
+                        object result;
+                        d.Activate(ref iid,23,IntPtr.Zero,out result);
+                        endpoint=(EndpointVolume)result;
+                        endpoint.Get(out previous);
+                        listener=new VolumeNotice(window);
+                        endpoint.Register(listener);
+                    } finally {
+                        if(d!=null) Marshal.ReleaseComObject(d);
+                        Marshal.ReleaseComObject(devices);
+                    }
+                    return 0;
+                }
+                float current;
+                endpoint.Get(out current);
+                float diff=current-previous;
+                previous=current;
+                if (Math.Abs(diff)<0.0001f) return 0;
+                if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" "+id.Substring(18,8)+" "+current+" delta "+diff);
+                int direction=profile.Direction(diff,stopping);
+                return direction==0 ? 0 : direction>0 ? ToggleKey : DeleteKey;
+            } catch (COMException) { Dispose(); return 0; }
+        }
+        public void Dispose() {
+            if (endpoint!=null) {
+                try { if(listener!=null) endpoint.Unregister(listener); } catch(COMException){}
+                Marshal.ReleaseComObject(endpoint); endpoint=null; listener=null;
+            }
+        }
+    }
+    readonly Level stereo = new Level();
+    readonly Level handsFree = new Level();
+    long volumeAfter, activateUntil;
+    IntPtr pendingWindow;
+    int pendingKey;
+    bool pendingStartOnly;
+    IntPtr voiceWindow;
+    volatile bool online;
+    float stereoBeforeMic=-1;
+    long restoreUntil, restartUntil;
+    void ReadKeys(bool connected) {
+        if (connected!=online) {
+            online=connected;
+            volumeAfter=clock.ElapsedMilliseconds+1250;
+            pendingKey=0; voiceWindow=IntPtr.Zero;
+            restoreUntil=restartUntil=0;
+            stereo.Dispose(); handsFree.Dispose();
+        }
+        if(!online || test) return;
+        int key=stereo.Read(Handle,voiceWindow!=IntPtr.Zero && profile.HandsFree=="");
+        int callKey=handsFree.Read(Handle,voiceWindow!=IntPtr.Zero);
+        // The next tap can still arrive on hands-free before stereo comes back.
+        bool callRestart=restartUntil!=0 && clock.ElapsedMilliseconds<=restartUntil && callKey==ToggleKey;
+        // Windows restores the previous stereo level when the microphone closes.
+        if(restoreUntil!=0 && (clock.ElapsedMilliseconds>restoreUntil ||
+                Math.Abs(stereo.Last-stereoBeforeMic)<0.004f)) {
+            if(clock.ElapsedMilliseconds<=restoreUntil) key=0;
+            restoreUntil=0;
+        }
+        if(callRestart) key=ToggleKey;
+        if(voiceWindow!=IntPtr.Zero) {
+            // Entering hands-free mirrors its current level onto stereo without a tap.
+            if (callKey!=0) key=callKey;
+            else if (profile.HandsFree!="" && Math.Abs(stereo.Last-handsFree.Last)<0.003f) key=0;
+        }
+        if (profile.Recenter && key==0 && callKey==0 && voiceWindow==IntPtr.Zero && pendingKey==0 &&
+                clock.ElapsedMilliseconds>volumeAfter+1250) {
+            // Leave room for the next tap. Never touch the default PC speaker.
+            if (stereo.Last>0.78f || stereo.Last<0.15f) stereo.Recenter(40/127f);
+            if (handsFree.Last<0.21f || handsFree.Last>0.81f) handsFree.Recenter(0.6f);
+        }
+        if(key==0 || clock.ElapsedMilliseconds<volumeAfter) return;
+        if(key==DeleteKey && pendingKey==ToggleKey && pendingStartOnly) {
+            pendingKey=0; // Cancel a queued restart without deleting the last result.
+            volumeAfter=clock.ElapsedMilliseconds+300;
+            return;
+        }
+        if(key==DeleteKey && voiceWindow==IntPtr.Zero && undoUntil==0) return;
+        volumeAfter=clock.ElapsedMilliseconds+300;
+        IntPtr h=GetForegroundWindow();
+        if (!IsApp(h)) {
+            if(key==DeleteKey && voiceWindow==IntPtr.Zero) return;
+            h=IntPtr.Zero;
+            foreach (var p in Process.GetProcessesByName("ChatGPT")) using(p) {
+                var candidate=p.MainWindowHandle;
+                if (!IsApp(candidate)) continue;
+                if(h!=IntPtr.Zero) return;
+                h=candidate;
+            }
+            if (h==IntPtr.Zero || (key==DeleteKey && voiceWindow!=h)) return;
+            if(verify) Console.WriteLine("activate "+h);
+            SelectApp(h);
+        }
+        sendWhenReady=0;
+        pendingKey=key;
+        pendingWindow=h;
+        // Give dictation time to hand the composer back after a quick second recording.
+        pendingStartOnly=key==ToggleKey && clock.ElapsedMilliseconds<restartUntil;
+        activateUntil=clock.ElapsedMilliseconds+(pendingStartOnly ? 4500 : 2200);
+    }
+    void DispatchKey() {
+        if(pendingKey==0) return;
+        if(clock.ElapsedMilliseconds>activateUntil) {
+            pendingKey=0;
+            icon.ShowBalloonTip(1800,profile.Name,"ChatGPT 창을 열고 다시 눌러주세요.",ToolTipIcon.Info);
+        } else if(target==pendingWindow && Current(target,pendingKey)) {
+            int key=pendingKey; pendingKey=0;
+            Press(key);
+        }
+    }
+    string editorId, initialText, transcript;
+    AutomationElement sourceEditor;
+    long undoUntil, stopUntil, sendWhenReady, preloadAfter, earlyCenter;
+    uint inputAtPress;
+    [StructLayout(LayoutKind.Sequential)]
+    struct LastInput { public uint size, time; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
+    // Only compare timestamps. No key values are collected.
+    static bool LastActivity(out uint time) {
+        var info=new LastInput { size=8 };
+        bool ok=GetLastInputInfo(ref info);
+        time=info.time;
+        return ok;
+    }
+    bool Uninterrupted() {
+        uint current;
+        return LastActivity(out current) && current==inputAtPress;
+    }
+    AutomationElement cachedStop, cachedAdd;
+    bool recording, claimedDraft;
+
+    void ResetDraft() {
+        recording = false;
+        undoUntil = stopUntil = sendWhenReady = preloadAfter = earlyCenter = 0;
+        cachedStop = cachedAdd = null;
+        editorId = initialText = transcript = null;
+        sourceEditor = null;
+    }
+    static AutomationElement Editor(AutomationElement add) {
+        if (add == null) return null;
+        var box = TreeWalker.ControlViewWalker.GetParent(add);
+        if (box == null) return null;
+        var list = box.FindAll(TreeScope.Descendants,new PropertyCondition(
+            AutomationElement.ControlTypeProperty,ControlType.Edit));
+        // An open question may have its own editor above the main one.
+        AutomationElement lowest = null;
+        foreach (AutomationElement e in list)
+            if (Array.IndexOf(e.Current.ClassName.Split(' '),"ProseMirror") >= 0 &&
+                e.Current.IsEnabled && !e.Current.IsOffscreen && (lowest == null ||
+                e.Current.BoundingRectangle.Bottom > lowest.Current.BoundingRectangle.Bottom)) lowest = e;
+        return lowest;
+    }
+    static string Identity(AutomationElement e) {
+        return e == null ? null : string.Join(".",e.GetRuntimeId());
+    }
+    static string Value(AutomationElement e) {
+        string value=((ValuePattern)e.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
+        return value=="\n" || value=="\r\n" ? "" : value;
+    }
+    bool Current(IntPtr h, int key) {
+        return h == target && h == GetForegroundWindow() && IsApp(h) && (key == F8 || (media && Connected() && (key!=PlayPause || profile.Exclusive())));
+    }
+    bool Click(IntPtr h, int key, AutomationElement b, string name) {
+        if (b == null || b.Current.Name != name || !b.Current.IsEnabled || b.Current.IsOffscreen) return false;
+        var invoke = (InvokePattern)b.GetCurrentPattern(InvokePattern.Pattern);
+        if (!Current(h,key) || b.Current.Name != name) return false;
+        if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" click "+key+" "+(name=="음성 입력"?"start":name=="음성 입력 중지"?"finish":key==DeleteKey?"cancel":"send"));
+        if (test || (verify && key == PlayPause)) Console.WriteLine("test {0} => {1}",key,name);
+        else invoke.Invoke();
+        return true;
+    }
+    static bool Ready(string saved, string current, string before, string after, long remaining) {
+        return saved != null && saved == current && remaining > 0 &&
+            !string.IsNullOrWhiteSpace(after) && after != before;
+    }
+    // A queued center press is valid for one recording and its unchanged editor only.
+    void TryQueuedSend() {
+        if(sendWhenReady==0) return;
+        if(clock.ElapsedMilliseconds>=sendWhenReady || !Uninterrupted() || pendingKey!=0 || !Current(target,PlayPause)) {
+            sendWhenReady=0;
+            return;
+        }
+        if(transcript==null) return;
+        if(!IsInsertion(initialText,transcript)) { sendWhenReady=0; return; }
+        HandleCenter(target,AutomationElement.FromHandle(target),true);
+    }
+    void TrackResult() {
+        if (undoUntil == 0) return;
+        if(sendWhenReady!=0 && clock.ElapsedMilliseconds>=sendWhenReady) sendWhenReady=0;
+        try {
+            if (clock.ElapsedMilliseconds >= undoUntil || sourceEditor == null) {
+                ResetDraft(); return;
+            }
+            if (transcript == null) {
+                // Wait until dictation has handed the editor back to the user.
+                var add = One(AutomationElement.FromHandle(target),"파일 등 추가",null);
+                if (add == null) return;
+                var box = TreeWalker.ControlViewWalker.GetParent(add);
+                if (box == null || One(box,"음성 입력",add) == null) return;
+                var edit = Editor(add);
+                if (edit == null) return;
+                string value = Value(edit);
+                if (!Ready(editorId,Identity(edit),initialText,value,undoUntil-clock.ElapsedMilliseconds)) {
+                    // Allow a brief UI update after the microphone button reappears.
+                    if (editorId != Identity(edit)) ResetDraft();
+                    else undoUntil=Math.Min(undoUntil,clock.ElapsedMilliseconds+650);
+                    return;
+                }
+                sourceEditor = edit;
+                cachedAdd = add;
+                if (verify) Console.WriteLine("transcript ready");
+                transcript = value;
+                undoUntil = clock.ElapsedMilliseconds + 60000;
+            } else if (sourceEditor.Current.IsOffscreen || Value(sourceEditor) != transcript) ResetDraft();
+            TryQueuedSend();
+        } catch (Exception) { ResetDraft(); }
+    }
+    // Only undo a single insertion in the exact draft we just dictated into.
+    static bool IsInsertion(string before,string after) {
+        if (before==null || after==null || after.Length<=before.Length) return false;
+        int pos=0;
+        while(pos<before.Length && before[pos]==after[pos]) pos++;
+        return after.EndsWith(before.Substring(pos),StringComparison.Ordinal);
+    }
+    void DeleteVoice(IntPtr h,AutomationElement root) {
+        if (voiceWindow==h) {
+            var stop=One(root,"음성 입력 중지",null);
+            var cancel=stop==null ? One(root,"받아쓰기 시작 중, 클릭하여 취소",null)
+                                   : One(root,"받아쓰기 취소",stop);
+            string action=stop==null ? "받아쓰기 시작 중, 클릭하여 취소" : "받아쓰기 취소";
+            if(cancel!=null && Click(h,DeleteKey,cancel,action)) {
+                restoreUntil=clock.ElapsedMilliseconds+3000;
+                voiceWindow=IntPtr.Zero;
+                restartUntil=restoreUntil;
+                ResetDraft();
+            }
+            if(cancel==null && One(root,"파일 등 추가",null)!=null) voiceWindow=IntPtr.Zero;
+            return;
+        }
+        TrackResult();
+        if(recording || transcript==null || undoUntil<=clock.ElapsedMilliseconds ||
+            !IsInsertion(initialText,transcript)) return;
+        var add=One(root,"파일 등 추가",null);
+        var edit=Editor(add);
+        if(edit==null || Identity(edit)!=editorId || Value(edit)!=transcript) return;
+        var value=(ValuePattern)edit.GetCurrentPattern(ValuePattern.Pattern);
+        if(value.Current.IsReadOnly || !Current(h,DeleteKey) || Value(edit)!=transcript) return;
+        string original=initialText;
+        ResetDraft();
+        if(!test) value.SetValue(original);
+    }
+    long nextSend;
+    void HandleCenter(IntPtr h, AutomationElement root, bool queued) {
+        // The live foreground composer decides when sending is available.
+        if (clock.ElapsedMilliseconds < nextSend) return;
+        var add=cachedAdd;
+        if(add==null || add.Current.IsOffscreen || !add.Current.IsEnabled || add.Current.Name!="파일 등 추가")
+            add=One(root,"파일 등 추가",null);
+        var edit = Editor(add);
+        if (edit == null) return;
+        string id=Identity(edit), draft=Value(edit);
+        if(queued && (!Uninterrupted() || id!=editorId || draft!=transcript || clock.ElapsedMilliseconds>=sendWhenReady)) {
+            sendWhenReady=0;
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(draft)) {
+            // Let Codex accept its own suggestion. This press can never invoke Send.
+            if (test || verify || !Current(h,PlayPause) || Control.ModifierKeys != Keys.None) return;
+            if (!edit.Current.HasKeyboardFocus) edit.SetFocus();
+            if (Identity(Editor(add)) != id || !string.IsNullOrWhiteSpace(Value(edit)) ||
+                !edit.Current.HasKeyboardFocus || Control.ModifierKeys != Keys.None || !Current(h,PlayPause)) return;
+            // Ignore a duplicate media notification even if Tab fills the draft immediately.
+            nextSend=clock.ElapsedMilliseconds+650;
+            SendKeys.SendWait("{TAB}");
+            return;
+        }
+        var box = TreeWalker.ControlViewWalker.GetParent(add);
+        if (box == null) return;
+        var send = One(box,"보내기",add) ?? One(box,"현재 작업 조정",add) ?? One(box,"메시지 보내기",add);
+        if (send == null || Identity(Editor(add)) != id || Value(edit) != draft) return;
+        string action = send.Current.Name;
+        if (action != "보내기" && action != "현재 작업 조정" && action != "메시지 보내기") return;
+        // Windows can deliver the same physical press via SMTC and WM_HOTKEY.
+        if(queued && (!Uninterrupted() || clock.ElapsedMilliseconds>=sendWhenReady)) { sendWhenReady=0; return; }
+        nextSend=clock.ElapsedMilliseconds+380;
+        sendWhenReady=0;
+        if (Click(h,PlayPause,send,action)) {
+            pendingKey=0;
+            ResetDraft();
+        }
+    }
+    void EndVoice(IntPtr h, int key, AutomationElement button) {
+        if (!Click(h,key,button,"음성 입력 중지")) return;
+        if (recording && sourceEditor != null) undoUntil=clock.ElapsedMilliseconds+12000;
+        if(undoUntil==0) sendWhenReady=0;
+        restoreUntil=clock.ElapsedMilliseconds+3000;
+        cachedStop=null; preloadAfter=0;
+        recording=false; voiceWindow=IntPtr.Zero;
+        restartUntil=restoreUntil;
+        stopUntil=0;
+        lastPress=clock.ElapsedMilliseconds;
+    }
+    // Resolve the two recording controls once while the user is speaking.
+    void PreloadStop() {
+        if(!recording || cachedStop!=null || preloadAfter==0 || clock.ElapsedMilliseconds<preloadAfter) return;
+        preloadAfter=clock.ElapsedMilliseconds+550;
+        try {
+            var stop=FindVoice(target);
+            if(stop!=null && stop.Current.Name=="음성 입력 중지") cachedStop=stop;
+        } catch(Exception) { cachedStop=null; }
+    }
+    void FinishWhenReady() {
+        if (stopUntil == 0) return;
+        if (clock.ElapsedMilliseconds >= stopUntil || !recording) { stopUntil=0; return; }
+        try {
+            var stop=FindVoice(target);
+            if (stop != null && stop.Current.Name == "음성 입력 중지") EndVoice(target,F8,stop);
+            else if (stop != null) ResetDraft();
+        } catch (Exception) { stopUntil=0; }
+    }
+    void Press(int key) {
+        IntPtr h = GetForegroundWindow();
+        if (!Current(h,key)) return;
+        try {
+            if (key == PlayPause) {
+                if(clock.ElapsedMilliseconds<nextSend) return;
+                if(recording && online) { ReadKeys(true); DispatchKey(); }
+                if((undoUntil!=0 && transcript==null) || (stopUntil!=0 && recording)) {
+                    if(sendWhenReady==0 && sourceEditor!=null && pendingKey==0 && LastActivity(out inputAtPress))
+                        sendWhenReady=clock.ElapsedMilliseconds+8000;
+                    return;
+                }
+                if(recording) {
+                    // AVRCP can overtake the hands-free volume notification.
+                    if(online && sourceEditor!=null && LastActivity(out inputAtPress))
+                        earlyCenter=clock.ElapsedMilliseconds+320;
+                    return;
+                }
+                HandleCenter(h,AutomationElement.FromHandle(h),false);
+                return;
+            }
+            if (key != ToggleKey && key != DeleteKey && key != F8) return;
+            if (key == F8 && clock.ElapsedMilliseconds-lastPress < 350) return;
+            bool reordered=key==ToggleKey && recording && earlyCenter>clock.ElapsedMilliseconds && Uninterrupted();
+            earlyCenter=0;
+            sendWhenReady=reordered ? clock.ElapsedMilliseconds+8000 : 0;
+            if(recording && cachedStop!=null && voiceWindow==h) {
+                try {
+                    if(key!=DeleteKey) {
+                        EndVoice(h,key,cachedStop);
+                        if(!recording) return;
+                    }
+                } catch(ElementNotAvailableException) { }
+                cachedStop=null;
+            }
+            var root=AutomationElement.FromHandle(h);
+            if (key==DeleteKey) { DeleteVoice(h,root); return; }
+            var anchor=One(root,"파일 등 추가",null);
+            AutomationElement button=null;
+            if (anchor!=null) {
+                var box=TreeWalker.ControlViewWalker.GetParent(anchor);
+                if(box!=null) button=One(box,"음성 입력",anchor);
+            } else if (key!=ToggleKey || !pendingStartOnly) {
+                // A stale stop button belongs to the last recording. Retry the start below.
+                button=One(root,"음성 입력 중지",null);
+                if(button!=null && One(root,"받아쓰기 취소",button)==null) return;
+            }
+            if (button == null) {
+                if (key == ToggleKey && !recording && pendingWindow==h &&
+                    clock.ElapsedMilliseconds < activateUntil) pendingKey=key;
+                if (recording && One(root,
+                        "받아쓰기 시작 중, 클릭하여 취소",null) != null)
+                    stopUntil=clock.ElapsedMilliseconds+7000;
+                return;
+            }
+            if (button.Current.Name == "음성 입력 중지") {
+                EndVoice(h,key,button);
+                return;
+            }
+            if (button.Current.Name != "음성 입력") return;
+            ResetDraft();
+            try {
+                var edit=Editor(anchor);
+                if (edit != null) { editorId=Identity(edit); initialText=Value(edit); sourceEditor=edit; }
+            } catch (Exception) { ResetDraft(); } // A missing editor disables undo only.
+            stereoBeforeMic=stereo==null ? -1 : stereo.Last;
+            restoreUntil=restartUntil=0;
+            recording=Click(h,key,button,"음성 입력");
+            voiceWindow=recording?h:IntPtr.Zero;
+            if(recording) preloadAfter=clock.ElapsedMilliseconds+450;
+            lastPress=clock.ElapsedMilliseconds;
+        } catch (Exception) {
+            ResetDraft();
+            if (!test) icon.ShowBalloonTip(2000,profile.Name,"입력창의 마이크 상태를 확인하세요.",ToolTipIcon.Warning);
+        }
+    }
+    protected override void WndProc(ref Message m) {
+        if (m.Msg == 0x8011) {
+            if(!closing) ui.Post(_ => { if(!closing) Refresh(null,EventArgs.Empty); },null);
+            return;
+        }
+        if (m.Msg == 0x10) { Application.Exit(); return; }
+        if (m.Msg == 0x312) {
+            int key = m.WParam.ToInt32();
+            if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" key "+key);
+            if (key == F8 || key == PlayPause) Press(key);
+        } else base.WndProc(ref m);
+    }
+    Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager sessions;
+    readonly string ownSession = System.IO.Path.GetFileName(Application.ExecutablePath);
+    long checkOwnerAfter;
+    async void WatchTransport() {
+        try {
+            sessions=await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+        } catch(Exception) { } // Foreground activation still works without session access.
+    }
+    async void KeepTransport() {
+        // Another player can take the media button after the window was activated.
+        if(!media || sessions==null || clock.ElapsedMilliseconds<checkOwnerAfter) return;
+        checkOwnerAfter=clock.ElapsedMilliseconds+300;
+        try {
+            var current=sessions.GetCurrentSession();
+            if(current!=null && string.Equals(current.SourceAppUserModelId,ownSession,StringComparison.OrdinalIgnoreCase)) return;
+            if(!Current(target,PlayPause)) return;
+            var controls=player.SystemMediaTransportControls;
+            // Windows coalesces back-to-back state changes. Publish them separately.
+            checkOwnerAfter=clock.ElapsedMilliseconds+650;
+            controls.IsEnabled=false;
+            controls.PlaybackStatus=MediaPlaybackStatus.Closed;
+            await System.Threading.Tasks.Task.Delay(110);
+            if(!closing && media) {
+                controls.IsEnabled=true;
+                controls.PlaybackStatus=MediaPlaybackStatus.Playing;
+            }
+        } catch(Exception) { checkOwnerAfter=clock.ElapsedMilliseconds+3000; }
+    }
+    void Refresh(object sender, EventArgs args) {
+        bool connected=UpdateDevice();
+        ReadKeys(connected);
+        IntPtr h = GetForegroundWindow();
+        if (h != lastForeground) {
+            ResetDraft();
+            target = IsApp(h) ? h : IntPtr.Zero;
+            lastForeground=h;
+        } else TrackResult();
+        bool active = target != IntPtr.Zero;
+        if (active && !keyboard) keyboard = RegisterHotKey(Handle, F8, 0x4000, F8);
+        if (!active && keyboard) { UnregisterHotKey(Handle,F8); keyboard = false; }
+        bool enable = active && connected;
+        if (enable != media) {
+            media = enable;
+            if (!enable) ResetDraft();
+
+            var controls = player.SystemMediaTransportControls;
+            // Hold the transport while ChatGPT is foreground, including after a send.
+            // Otherwise a repeated Play/Pause can be delivered to the browser.
+            if (enable) centerKey=RegisterHotKey(Handle,PlayPause,0x4000,PlayPause);
+            else if (centerKey) { UnregisterHotKey(Handle,PlayPause); centerKey=false; }
+            controls.IsEnabled = enable;
+            controls.PlaybackStatus = enable ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Closed;
+        }
+        DispatchKey();
+        FinishWhenReady();
+        PreloadStop();
+        KeepTransport();
+        if (sessions==null && media && undoUntil!=0 && !claimedDraft) {
+            // Reclaim the session once if a web player started after the window was activated.
+            var controls=player.SystemMediaTransportControls;
+            controls.PlaybackStatus=MediaPlaybackStatus.Paused;
+            controls.PlaybackStatus=MediaPlaybackStatus.Playing;
+            claimedDraft=true;
+        }
+        if(undoUntil==0) claimedDraft=false;
+        icon.Text = !active ? profile.Name+" · + 녹음/종료 · − 삭제 · 가운데 자동완성/전송" :
+            "ChatGPT " + (keyboard ? "F8" : "F8 사용 불가") + " · "+profile.Name+(media ? " 연결됨" : " 연결 끊김");
+    }
+    HeadsetControl(bool dry) {
+        test = dry;
+        CreateHandle(new CreateParams { Caption = "Y3ChatGPTVoice" });
+        ui = new WindowsFormsSynchronizationContext();
+        player.CommandManager.IsEnabled = false;
+        var controls = player.SystemMediaTransportControls;
+        controls.IsEnabled = false;
+        controls.IsNextEnabled = controls.IsPreviousEnabled = false;
+        controls.IsPlayEnabled = controls.IsPauseEnabled = true;
+        controls.DisplayUpdater.Type = MediaPlaybackType.Music;
+        controls.DisplayUpdater.MusicProperties.Title = profile.Name+" · Codex 음성 입력";
+        controls.DisplayUpdater.Update();
+        controls.ButtonPressed += (s,e) => {
+            if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" SMTC "+e.Button);
+            if (e.Button == SystemMediaTransportControlsButton.Play || e.Button == SystemMediaTransportControlsButton.Pause)
+                ui.Post(_ => Press(PlayPause),null);
+        };
+        icon.Icon = SystemIcons.Information;
+        maintain=profile.KeepAlive;
+        var keep = new MenuItem(profile.Name+" 연결 유지") { Checked = maintain };
+        keep.Click += (s,e) => { maintain = !maintain; keep.Checked = maintain; };
+        icon.ContextMenu = new ContextMenu(new [] { keep, new MenuItem(profile.Name+" 음성 입력 종료", (s,e) => Application.Exit()) });
+        if (!dry) {
+            WatchTransport();
+            new Thread(KeepLink) { IsBackground=true }.Start();
+        }
+        icon.Visible = !dry;
+        timer.Tick += Refresh;
+        Refresh(null,null);
+        timer.Start();
+    }
+    public void Dispose() {
+        closing = true;
+        timer.Dispose();
+        stereo.Dispose(); handsFree.Dispose();
+        UnregisterHotKey(Handle,F8);
+        if (centerKey) UnregisterHotKey(Handle,PlayPause);
+        player.SystemMediaTransportControls.IsEnabled = false;
+        player.Dispose();
+        icon.Visible = false;
+        icon.Dispose();
+        DestroyHandle();
+    }
+    [STAThread] static void Main(string[] args) {
+        bool first;
+        using (var guard = new Mutex(true,@"Local\Y3ChatGPTVoice",out first)) {
+            if (!first) return;
+            verify = args.Length == 1 && args[0] == "--verify";
+            bool dry = args.Length == 1 && args[0]=="--test";
+            try {
+                string folder=AppDomain.CurrentDomain.BaseDirectory;
+                string local=System.IO.Path.Combine(folder,"headsets.local.xml");
+                profile=HeadsetProfile.Load(System.IO.File.Exists(local) ? local : System.IO.Path.Combine(folder,"headsets.xml"));
+            } catch(Exception ex) {
+                MessageBox.Show(ex.Message,"Codex Headset Control",MessageBoxButtons.OK,MessageBoxIcon.Error);
+                return;
+            }
+            using (var app = new HeadsetControl(dry)) {
+                if (dry) app.Check();
+                else Application.Run();
+            }
+        }
+    }
+}

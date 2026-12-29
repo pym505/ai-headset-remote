@@ -1,0 +1,10 @@
+/bin/
+/obj/
+*.local.xml
+*.exe
+*.pdb
+*.log
+*.wav
+*.mp3
+*.user
+.vs/

@@ -421,7 +421,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     bool Uninterrupted() { return watchingInput && !interrupted; }
     void DropQueue() {
         actionUntil=earlyCenter=0;
-        clearWhenReady=false;
+        clearWhenReady=waitingForControl=false;
         WatchInput(false);
     }
     void ResetDraft() {
@@ -483,7 +483,20 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         return saved != null && saved == current && remaining > 0 &&
             !string.IsNullOrWhiteSpace(after) && after != before;
     }
-    // A queued center or minus press is valid for one recording and its unchanged editor only.
+    // The editor can return a frame before it accepts input or enables Send.
+    // Only retry a known, nonempty draft, never a Tab or an already invoked send.
+    bool waitingForControl;
+    void WaitForControl(AutomationElement edit,string id,string draft,bool clear) {
+        if(test || verify || recording || actionUntil!=0 || pendingKey!=0 ||
+           string.IsNullOrWhiteSpace(draft) || !WatchInput(true)) return;
+        sourceEditor=edit;
+        editorId=id;
+        transcript=draft;
+        waitingForControl=true;
+        clearWhenReady=clear;
+        undoUntil=actionUntil=clock.ElapsedMilliseconds+500;
+    }
+    // A queued action is valid only for the same unchanged editor.
     void TryQueuedAction() {
         if(actionUntil==0) return;
         if(clock.ElapsedMilliseconds>=actionUntil || !Uninterrupted() || pendingKey!=0 || !Current(target,PlayPause)) {
@@ -491,7 +504,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             return;
         }
         if(transcript==null || InputPending()) return;
-        if(!IsInsertion(initialText,transcript)) { DropQueue(); return; }
+        if(!waitingForControl && !IsInsertion(initialText,transcript)) { DropQueue(); return; }
         var root=AutomationElement.FromHandle(target);
         if(clearWhenReady) ClearComposer(target,root,true);
         else HandleCenter(target,root,true);
@@ -582,7 +595,11 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if(edit==null || test || verify) return;
         var value=(ValuePattern)edit.GetCurrentPattern(ValuePattern.Pattern);
         string id=Identity(edit), draft=Value(edit);
-        if(value.Current.IsReadOnly || draft.Length==0) return;
+        if(draft.Length==0) return;
+        if(value.Current.IsReadOnly) {
+            if(!queued) WaitForControl(edit,id,draft,true);
+            return;
+        }
         if(!profile.Exclusive() || Identity(Editor(add))!=id || Value(edit)!=draft || !Current(h,DeleteKey)) return;
         if(queued && !CanCommit(h,edit)) return;
         value.SetValue("");
@@ -619,7 +636,11 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 !SameRow(send,add) || !Automation.Compare(TreeWalker.ControlViewWalker.GetParent(send),box))) send=null;
         } catch(ElementNotAvailableException) { send=null; }
         if(send==null) send=SendButton(box,add);
-        if (send == null || Identity(Editor(add)) != id || Value(edit) != draft) return;
+        if (Identity(Editor(add)) != id || Value(edit) != draft) return;
+        if(send==null) {
+            if(!queued) WaitForControl(edit,id,draft,false);
+            return;
+        }
         string action = send.Current.Name;
         if (action != "보내기" && action != "현재 작업 조정" && action != "메시지 보내기") return;
         // Windows can deliver the same physical press via SMTC and WM_HOTKEY.
@@ -723,6 +744,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 return;
             }
             if (key == PlayPause) {
+                if(clearWhenReady) DropQueue();
                 if(clock.ElapsedMilliseconds<nextSend) return;
                 if (voiceWindow==h && clock.ElapsedMilliseconds-lastPress>=300) ReconcileComposer(h);
                 if(recording && online) { ReadKeys(true); DispatchKey(); }

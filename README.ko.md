@@ -23,13 +23,60 @@
 
 ## 설치와 첫 설정
 
-1. 헤드셋 하나를 연결하고 Codex에서 **음성 입력** 버튼을 눌러 받아쓰기가 되는지 확인합니다. 원하는 마이크가 쓰이지 않으면 아래 오디오 설정을 확인하세요.
-2. [Releases](https://github.com/pym505/codex-headset-control/releases)에서 `Codex-Headset-Control-v0.1.0-win-x64.zip`을 내려받아 쓰기 가능한 로컬 폴더에 전부 압축 해제합니다. `CodexHeadsetControl.exe`를 실행합니다. 설치 프로그램이나 재부팅은 필요 없습니다. 배포 파일이 아직 없으면 [소스 빌드 안내](CONTRIBUTING.md)를 참고하세요.
-3. **1 Device** — **Microphone**과 **Stereo output**에서 같은 헤드셋의 마이크와 일반 출력을 고릅니다. 별도 통화 출력이 있을 때만 **Hands-free output**도 선택합니다. **Device name**을 확인합니다. 블루투스 기기는 페어링한 이름을 입력하세요. 여기서 PC 스피커를 선택하지 마세요. KIMOKU Y3는 **Use Y3 preset**을 누른 뒤 선택된 기기를 확인합니다. 다시 연결한 뒤에는 **Refresh**를 누릅니다.
-4. **2 Buttons** — 미디어 재생을 멈추고 **Start test**를 누릅니다. +, −, 가운데 버튼을 하나씩 눌러 결과를 확인합니다. 한 번 누를 때마다 음량이 일정하게 변한다면 **Use measured step**으로 감지 범위를 맞춘 뒤 **Stop test**를 누릅니다. 시험 중 이 도구는 녹음·삭제·전송을 실행하지 않습니다. 다른 미디어 앱은 반응할 수 있습니다.
-5. **3 Options** — 첫 시험은 전송과 전체 삭제를 끈 채 **Save**를 누릅니다. **+ → 말하기 → +**로 글이 나타나는지 확인합니다. 두 번째 녹음은 **+ → −**로 취소해 보세요.
+### 다운로드와 파일 확인
 
-트레이 메뉴의 **Settings**에서 다시 설정할 수 있습니다. 프로그램을 종료한 뒤 `CodexHeadsetControl.exe --settings`를 실행해도 됩니다. **2 Buttons**에서 버튼별로 **Toggle dictation**(받아쓰기), **Cancel / Clear**(취소·삭제), **Suggest / Send**(추천·전송), **Off**(끄기)를 선택합니다.
+같은 [릴리스](https://github.com/pym505/codex-headset-control/releases)에서 아래 두 파일을 이름을 바꾸지 않고 같은 폴더에 저장합니다. 아직 배포 파일이 없다면 [소스 빌드 안내](CONTRIBUTING.md)를 참고하세요.
+
+- `Codex-Headset-Control-v0.1.0-win-x64.zip`
+- `Codex-Headset-Control-v0.1.0-win-x64.zip.sha256`
+
+**이 버전의 EXE에는 디지털 서명이 없습니다.** 체크섬으로는 ZIP이 배포된 파일과 같은지 확인할 수 있습니다. 배포자의 신원까지 확인할 수는 없습니다. Windows 보안 경고를 우회하지 마세요.
+
+파일 탐색기에서 두 파일을 저장한 폴더를 엽니다. 주소 표시줄에 `powershell`을 입력하고 Enter를 누른 뒤 아래 내용을 통째로 붙여 넣습니다.
+
+```powershell
+& {
+    $zip = 'Codex-Headset-Control-v0.1.0-win-x64.zip'
+    $expected = (Get-Content -LiteralPath ($zip + '.sha256') -Raw -ErrorAction Stop).Trim()
+    $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($expected -ne "$actual  $zip") { throw 'SHA-256 mismatch' }
+    'SHA-256 OK'
+}
+```
+
+**SHA-256 OK**가 표시될 때만 계속합니다. 오류가 뜨면 실행을 멈추고 같은 릴리스에서 두 파일을 다시 받으세요. 확인을 마쳤다면 쓰기 가능한 새 로컬 폴더에 ZIP을 전부 압축 해제합니다.
+
+**Start with Codex**를 켜 둔 베타를 교체한다면 종료 전에 이전 버전에서 이 옵션을 끄고 저장하세요. 새 버전 설정을 마친 뒤 다시 켤 수 있습니다. 별도로 등록된 구형 Y3 예약 작업은 덮어쓰지 않습니다.
+
+받아쓰기 중이면 먼저 끝내세요. 이 도구는 한 번에 하나만 실행됩니다. 현재 버전이나 예전 버전이 실행 중이면 Windows 시계 옆 트레이의 아이콘을 우클릭해 **Quit** 또는 구버전의 **Y3 음성 입력 종료**를 선택합니다. 아이콘이 보이지 않으면 **^**를 눌러 숨겨진 아이콘을 확인하세요. 헤드셋을 연결한 뒤 압축을 푼 폴더에서 `CodexHeadsetControl.exe`를 실행합니다. 별도 설치나 재부팅은 필요 없습니다.
+
+### 헤드셋 설정
+
+1. 헤드셋 하나를 연결하고 Codex에서 **음성 입력** 버튼을 눌러 받아쓰기가 되는지 확인합니다. 원하는 마이크가 쓰이지 않으면 아래 오디오 설정을 확인하세요.
+2. **1 Device** — **Microphone**과 **Stereo output**에서 같은 헤드셋의 마이크와 일반 출력을 고릅니다. 별도 통화 출력이 있을 때만 **Hands-free output**도 선택합니다. **Device name**을 확인합니다. 블루투스 기기는 페어링한 이름을 입력하세요. 여기서 PC 스피커를 선택하지 마세요. KIMOKU Y3는 **Use Y3 preset**을 누른 뒤 선택된 기기를 확인합니다. 다시 연결한 뒤에는 **Refresh**를 누릅니다.
+3. **2 Buttons** — 미디어 재생을 멈추고 **Start test**를 누릅니다. +, −, 가운데 버튼을 하나씩 눌러 결과를 확인합니다. 한 번 누를 때마다 음량이 일정하게 변한다면 **Use measured step**으로 감지 범위를 맞춘 뒤 **Stop test**를 누릅니다. 시험 중 이 도구는 녹음·삭제·전송을 실행하지 않습니다. 다른 미디어 앱은 반응할 수 있습니다.
+4. **3 Options** — 첫 시험은 전송과 전체 삭제를 끈 채 **Save**를 누릅니다. **+ → 말하기 → +**로 글이 나타나는지 확인합니다. 두 번째 녹음은 **+ → −**로 취소해 보세요.
+
+<details>
+<summary>설정 화면 세 장 펼쳐 보기 (Y3 예시)</summary>
+
+**1 · 기기 선택 — 헤드셋의 마이크와 출력 지정**
+
+![Y3 프리셋과 별도 통화 출력이 선택된 Device 화면](docs/setup-device.png)
+
+**2 · 버튼 감지 — 기능을 바꾸기 전에 버튼별로 시험**
+
+![Start test와 음량 변화 범위, 기본 버튼 배치가 보이는 Buttons 화면](docs/setup-buttons.png)
+
+**3 · 동작 허용 — 처음에는 전송과 전체 삭제를 끈 상태로 확인**
+
+![추천 수락은 켜고 전송과 전체 삭제는 끈 Options 화면](docs/setup-options.png)
+
+</details>
+
+**다시 설정하려면** 받아쓰기를 마치고 트레이 아이콘을 우클릭해 **Settings...**를 선택합니다. EXE를 더블클릭해도 창이 열리지 않으면 트레이에서 이미 실행 중인지 확인하세요. 프로그램을 종료한 뒤 EXE가 있는 폴더에서 위와 같은 방법으로 PowerShell을 열고 `.\CodexHeadsetControl.exe --settings`를 실행해도 됩니다. 폴더 경로에 공백이 있어도 같은 명령을 쓸 수 있습니다.
+
+**2 Buttons**에서 버튼별로 **Toggle dictation**(받아쓰기), **Cancel / Clear**(취소·삭제), **Suggest / Send**(추천·전송), **Off**(끄기)를 선택합니다.
 
 Tab 단축키를 사용하지 않으려면 **Accept suggestions in an empty draft**를 끄세요.
 

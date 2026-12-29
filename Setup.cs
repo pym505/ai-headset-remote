@@ -110,6 +110,7 @@ static class CodexStartup {
         trigger.Subscription=Query;
         dynamic action=item.Actions.Create(0);
         action.Path=exe;
+        action.Arguments="--startup";
         action.WorkingDirectory=Path.GetDirectoryName(exe);
         folder.RegisterTaskDefinition(TaskName,item,2,user,null,3);
         return true;

@@ -1050,6 +1050,9 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         }
         return profile!=null;
     }
+    internal static bool ShowDuplicateNotice(string[] args) {
+        return args.Length==0 || (args.Length==1 && args[0]=="--settings");
+    }
     [STAThread] static void Main(string[] args) {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -1057,7 +1060,9 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         using (var guard = new Mutex(true,@"Local\Y3ChatGPTVoice",out first)) {
             bool settings=args.Length==1 && args[0]=="--settings";
             if(!first) {
-                if(settings) MessageBox.Show("Use Settings in the running tray app, or quit the other copy first.","Codex Headset Control");
+                if(ShowDuplicateNotice(args)) MessageBox.Show(
+                    "Codex Headset Control is already running.\n\nOpen Settings from its system tray icon. To use this copy, quit the running version first (including Y3Voice), then open this file again.",
+                    "Codex Headset Control",MessageBoxButtons.OK,MessageBoxIcon.Information);
                 return;
             }
             verify = args.Length == 1 && args[0] == "--verify";

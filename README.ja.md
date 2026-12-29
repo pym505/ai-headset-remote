@@ -23,13 +23,60 @@
 
 ## インストールと初期設定
 
-1. ヘッドセットを1台接続し、Codex の **음성 입력**（音声入力）ボタンでテスト用の文章を入力します。使用するマイクが違う場合は下のオーディオ設定をご覧ください。
-2. [Releases](https://github.com/pym505/codex-headset-control/releases) から `Codex-Headset-Control-v0.1.0-win-x64.zip` をダウンロードし、書き込み可能なローカルフォルダーにすべて展開します。`CodexHeadsetControl.exe` を実行します。インストーラーや再起動は不要です。配布ファイルがまだない場合は[ビルド手順](CONTRIBUTING.md)をご覧ください。
-3. **1 Device** — **Microphone** と **Stereo output** で同じヘッドセットのマイクと通常の出力を選びます。通話用の出力が別に表示される場合のみ **Hands-free output** も選びます。**Device name** を確認します。Bluetooth 機器の場合はペアリング時の名前を入力します。ここで PC のスピーカーを選ばないでください。KIMOKU Y3 では **Use Y3 preset** を押し、選択された機器を確認します。再接続後は **Refresh** を押してください。
-4. **2 Buttons** — 他のメディアを一時停止して **Start test** を押し、＋、−、中央の順に1回ずつ押して反応を確認します。音量の変化幅が安定していれば **Use measured step** で検出範囲を設定し、**Stop test** を押します。テスト中、このツールは録音・消去・送信を行いません。他のメディアアプリが反応する場合があります。
-5. **3 Options** — 最初は送信と全消去を無効にしたまま **Save** を押します。**＋ → 話す → ＋** で Codex に文字が入ることを確認し、次は **＋ → −** で録音をキャンセルしてみてください。
+### ダウンロードとファイルの確認
 
-再設定はタスクトレイの **Settings** から行います。終了後に `CodexHeadsetControl.exe --settings` を実行する方法もあります。**2 Buttons** では各ボタンに **Toggle dictation**（音声入力）、**Cancel / Clear**（キャンセル・消去）、**Suggest / Send**（候補の確定・送信）、**Off**（無効）を割り当てられます。
+同じ[リリース](https://github.com/pym505/codex-headset-control/releases)から次の2ファイルを取得し、名前を変えずに同じフォルダーに保存します。配布ファイルがまだない場合は[ビルド手順](CONTRIBUTING.md)をご覧ください。
+
+- `Codex-Headset-Control-v0.1.0-win-x64.zip`
+- `Codex-Headset-Control-v0.1.0-win-x64.zip.sha256`
+
+**このバージョンの EXE にはデジタル署名がありません。** チェックサムで ZIP が配布ファイルと一致するかを確認できますが、発行元の身元までは確認できません。Windows のセキュリティ警告を回避しないでください。
+
+エクスプローラーで2ファイルを保存したフォルダーを開きます。アドレスバーに `powershell` と入力して Enter を押し、以下をまとめて貼り付けます。
+
+```powershell
+& {
+    $zip = 'Codex-Headset-Control-v0.1.0-win-x64.zip'
+    $expected = (Get-Content -LiteralPath ($zip + '.sha256') -Raw -ErrorAction Stop).Trim()
+    $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($expected -ne "$actual  $zip") { throw 'SHA-256 mismatch' }
+    'SHA-256 OK'
+}
+```
+
+**SHA-256 OK** と表示された場合のみ次に進みます。エラーが出た場合は実行を中止し、同じリリースから両方のファイルをダウンロードし直してください。確認後、書き込み可能な新しいローカルフォルダーに ZIP をすべて展開します。
+
+旧ベータで **Start with Codex** が有効な場合は、終了する前に設定をオフにして保存してください。新しいバージョンの設定後に再度オンにできます。別途登録された旧 Y3 のタスクは上書きされません。
+
+音声入力中の場合は先に終了してください。同時に起動できるのは1つだけです。現行版または旧版が起動している場合は、Windows の時計の横にあるトレイアイコンを右クリックして **Quit** または旧版の **Y3 음성 입력 종료** を選びます。アイコンが見当たらない場合は **^** を押して確認します。ヘッドセットを接続し、展開先の `CodexHeadsetControl.exe` を実行します。インストーラーや再起動は不要です。
+
+### ヘッドセットの設定
+
+1. ヘッドセットを1台接続し、Codex の **음성 입력**（音声入力）ボタンでテスト用の文章を入力します。使用するマイクが違う場合は下のオーディオ設定をご覧ください。
+2. **1 Device** — **Microphone** と **Stereo output** で同じヘッドセットのマイクと通常の出力を選びます。通話用の出力が別に表示される場合のみ **Hands-free output** も選びます。**Device name** を確認します。Bluetooth 機器の場合はペアリング時の名前を入力します。ここで PC のスピーカーを選ばないでください。KIMOKU Y3 では **Use Y3 preset** を押し、選択された機器を確認します。再接続後は **Refresh** を押してください。
+3. **2 Buttons** — 他のメディアを一時停止して **Start test** を押し、＋、−、中央の順に1回ずつ押して反応を確認します。音量の変化幅が安定していれば **Use measured step** で検出範囲を設定し、**Stop test** を押します。テスト中、このツールは録音・消去・送信を行いません。他のメディアアプリが反応する場合があります。
+4. **3 Options** — 最初は送信と全消去を無効にしたまま **Save** を押します。**＋ → 話す → ＋** で Codex に文字が入ることを確認し、次は **＋ → −** で録音をキャンセルしてみてください。
+
+<details>
+<summary>3つの設定画面を表示（Y3 の例）</summary>
+
+**1 · 機器の選択 — ヘッドセットのマイクと出力を指定**
+
+![Y3 プリセットと通話用出力を選択した Device 画面](docs/setup-device.png)
+
+**2 · ボタンの検出 — 割り当てを変更する前に各ボタンをテスト**
+
+![Start test、音量の変化幅、初期の割り当てを表示した Buttons 画面](docs/setup-buttons.png)
+
+**3 · 動作の許可 — 初回は送信と全消去を無効にして確認**
+
+![候補の確定が有効、送信と全消去が無効の Options 画面](docs/setup-options.png)
+
+</details>
+
+**再設定するには** 音声入力を終了し、トレイアイコンを右クリックして **Settings...** を選びます。EXE をダブルクリックしても画面が開かない場合はトレイで起動済みか確認してください。終了後に EXE のあるフォルダーから上記と同じ手順で PowerShell を開き、`.\CodexHeadsetControl.exe --settings` を実行する方法もあります。フォルダーのパスに空白があっても同じコマンドが使えます。
+
+**2 Buttons** では各ボタンに **Toggle dictation**（音声入力）、**Cancel / Clear**（キャンセル・消去）、**Suggest / Send**（候補の確定・送信）、**Off**（無効）を割り当てられます。
 
 Tab 操作が不要な場合は **Accept suggestions in an empty draft** を無効にしてください。
 

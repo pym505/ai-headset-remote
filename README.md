@@ -23,13 +23,60 @@ An independent utility for the Windows Codex desktop app. **Codex must use the K
 
 ## First run
 
-1. Connect one headset. Open Codex in Korean and check its **음성 입력** button with a disposable draft. If the microphone is wrong, see [Audio routing](#audio-routing).
-2. From [Releases](https://github.com/pym505/codex-headset-control/releases), download `Codex-Headset-Control-v0.1.0-win-x64.zip`, extract the entire ZIP to a writable local folder and run `CodexHeadsetControl.exe`. No installer or reboot is required. If the beta asset is unavailable, [build from source](CONTRIBUTING.md).
-3. **1 Device** — Select the same headset under **Microphone** and **Stereo output**. Choose **Hands-free output** only if Windows lists a separate call output. Check **Device name**. For Bluetooth, use the paired name. Do not select the PC speakers here. For a KIMOKU Y3, try **Use Y3 preset** and double-check the devices. Use **Refresh** after reconnecting.
-4. **2 Buttons** — Pause other media and choose **Start test**. Tap +, − and Center separately, waiting for each result. If the volume step is stable, choose **Use measured step** to set the range, then **Stop test**. Testing checks incoming signals without starting dictation, deleting a draft or sending a message. Other media players may still react.
-5. **3 Options** — Leave sending and clearing off for the first test. Select **Save**. Try **+ → speak → +** and check that text appears in Codex. Try **+ → −** to cancel a second recording.
+### Download and verify
 
-Reopen **Settings** from the tray, or exit and run `CodexHeadsetControl.exe --settings`. On **2 Buttons**, map each button to **Toggle dictation**, **Cancel / Clear**, **Suggest / Send** or **Off**.
+Download both files from the same [release](https://github.com/pym505/codex-headset-control/releases) into one folder. Keep the original filenames. If the beta files are unavailable, [build from source](CONTRIBUTING.md).
+
+- `Codex-Headset-Control-v0.1.0-win-x64.zip`
+- `Codex-Headset-Control-v0.1.0-win-x64.zip.sha256`
+
+**The EXE is unsigned.** A checksum confirms the ZIP matches the published file. It cannot verify who published it. Do not bypass Windows security warnings.
+
+Open the download folder in File Explorer. Type `powershell` in the address bar, press Enter and paste this block.
+
+```powershell
+& {
+    $zip = 'Codex-Headset-Control-v0.1.0-win-x64.zip'
+    $expected = (Get-Content -LiteralPath ($zip + '.sha256') -Raw -ErrorAction Stop).Trim()
+    $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($expected -ne "$actual  $zip") { throw 'SHA-256 mismatch' }
+    'SHA-256 OK'
+}
+```
+
+Continue only if you see **SHA-256 OK**. On any error, stop and download both files again from the same release. Extract the entire ZIP to a new writable local folder.
+
+If you are replacing a beta with **Start with Codex** enabled, turn it off in the old copy and save before quitting. Re-enable it in the new copy after setup. A separate legacy Y3 startup task is never overwritten.
+
+Finish any active dictation. Only one copy runs at a time. If an older or current copy is running, right-click its icon near the Windows clock (check **^** for hidden icons) and select **Quit** or **Y3 음성 입력 종료** on the older version. Connect the headset, then launch `CodexHeadsetControl.exe` from the extracted folder. No installer or reboot is required.
+
+### Set up your headset
+
+1. Connect one headset. Open Codex in Korean and check its **음성 입력** button with a disposable draft. If the microphone is wrong, see [Audio routing](#audio-routing).
+2. **1 Device** — Select the same headset under **Microphone** and **Stereo output**. Choose **Hands-free output** only if Windows lists a separate call output. Check **Device name**. For Bluetooth, use the paired name. Do not select the PC speakers here. For a KIMOKU Y3, try **Use Y3 preset** and double-check the devices. Use **Refresh** after reconnecting.
+3. **2 Buttons** — Pause other media and choose **Start test**. Tap +, − and Center separately, waiting for each result. If the volume step is stable, choose **Use measured step** to set the range, then **Stop test**. Testing checks incoming signals without starting dictation, deleting a draft or sending a message. Other media players may still react.
+4. **3 Options** — Leave sending and clearing off for the first test. Select **Save**. Try **+ → speak → +** and check that text appears in Codex. Try **+ → −** to cancel a second recording.
+
+<details>
+<summary>View all three setup screens (Y3 example)</summary>
+
+**1 · Device — select the headset’s own input and outputs**
+
+![Device tab with the Y3 preset and separate call output](docs/setup-device.png)
+
+**2 · Buttons — test each button before changing its mapping**
+
+![Buttons tab showing Start test, step limits and default button mappings](docs/setup-buttons.png)
+
+**3 · Options — leave sending and clearing off for the first trial**
+
+![Options tab with suggestion acceptance on, send and clear off](docs/setup-options.png)
+
+</details>
+
+**To change settings later**, finish dictation and right-click the tray icon → **Settings...**. If no window appears when you double-click the EXE, check the tray for a running copy. Alternatively, quit the utility, open PowerShell from the folder containing the EXE as above and run `.\CodexHeadsetControl.exe --settings`. Opening PowerShell in that folder also works when the path contains spaces.
+
+On **2 Buttons**, map each button to **Toggle dictation**, **Cancel / Clear**, **Suggest / Send** or **Off**.
 
 Turn off **Accept suggestions in an empty draft** if you do not want the Tab shortcut.
 

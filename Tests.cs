@@ -9,6 +9,10 @@ static class Tests {
         Console.WriteLine("PASS "+name);
     }
     static void Main(string[] args) {
+        Check(HeadsetControl.ShowDuplicateNotice(new string[0]) &&
+              HeadsetControl.ShowDuplicateNotice(new[]{"--settings"}) &&
+              !HeadsetControl.ShowDuplicateNotice(new[]{"--startup"}) &&
+              !HeadsetControl.ShowDuplicateNotice(new[]{"--test"}),"duplicate notice only on manual launches");
         var p=HeadsetProfile.Load(args[0]);
         Check(p.Name=="Y3" && p.KeepAlive && p.Recenter && p.SyncCall,"explicit Y3 default");
         Check(!p.AllowSend && !p.AllowClear && p.AcceptSuggestion && !p.AutoStart,"destructive actions opt in");

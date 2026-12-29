@@ -184,7 +184,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         }
     }
     // Endpoint profiles read volume changes on the selected device.
-    const int ToggleKey=175, DeleteKey=174;
+    const int ToggleKey=175, DeleteKey=174, NextTrack=176, PreviousTrack=177;
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h,int state);
@@ -323,7 +323,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if(voiceWindow!=IntPtr.Zero) {
             // Entering hands-free mirrors its current level onto stereo without a tap.
             if (callKey!=0) key=callKey;
-            else if (profile.HandsFree!="" && Math.Abs(stereo.Last-handsFree.Last)<0.003f) key=0;
+            else if (profile.HandsFree!="" && (Math.Abs(stereo.Last-handsFree.Last)<0.003f ||
+                     Math.Abs(stereo.Last-stereoBeforeMic)<0.004f)) key=0;
         }
         if(key==0 && callKey==0 && pendingKey==0 && recording) SyncCallLevel();
         if (profile.Recenter && key==0 && callKey==0 && voiceWindow==IntPtr.Zero && pendingKey==0 &&
@@ -591,12 +592,56 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if(box==null || One(box,"음성 입력",add)==null) return;
         ResetDraft();
         voiceWindow=IntPtr.Zero;
+        restoreUntil=clock.ElapsedMilliseconds+3000;
         cachedAdd=add;
+    }
+    long checkComposerAfter;
+    void RecoverIdle() {
+        if(voiceWindow==IntPtr.Zero || target!=voiceWindow || clock.ElapsedMilliseconds-lastPress<700 ||
+           clock.ElapsedMilliseconds<checkComposerAfter) return;
+        checkComposerAfter=clock.ElapsedMilliseconds+450;
+        try {
+            if(cachedStop!=null && !cachedStop.Current.IsOffscreen && cachedStop.Current.IsEnabled &&
+               cachedStop.Current.Name=="음성 입력 중지") return;
+        } catch(Exception) { cachedStop=null; }
+        try { ReconcileComposer(target); }
+        catch(Exception) { cachedAdd=null; }
+    }
+    bool trackKeys, nextRegistered, previousRegistered;
+    void SetTrackKeys(bool enabled) {
+        if(enabled==trackKeys) return;
+        trackKeys=enabled;
+        var controls=player.SystemMediaTransportControls;
+        controls.IsNextEnabled=controls.IsPreviousEnabled=enabled;
+        if(enabled) {
+            nextRegistered=RegisterHotKey(Handle,NextTrack,0x4000,NextTrack);
+            previousRegistered=RegisterHotKey(Handle,PreviousTrack,0x4000,PreviousTrack);
+        } else {
+            if(nextRegistered) UnregisterHotKey(Handle,NextTrack);
+            if(previousRegistered) UnregisterHotKey(Handle,PreviousTrack);
+            nextRegistered=previousRegistered=false;
+        }
+    }
+    void RecordingCommand(IntPtr h,int key) {
+        // The headset may send media keys instead of volume steps in hands-free mode.
+        // Never turn a delayed notification into a new recording or a draft deletion.
+        if(voiceWindow!=h || !Current(h,PlayPause)) return;
+        var root=AutomationElement.FromHandle(h);
+        var stop=One(root,"음성 입력 중지",null);
+        if(stop==null || One(root,"받아쓰기 취소",stop)==null) return;
+        sendWhenReady=earlyCenter=0;
+        if(key==NextTrack) EndVoice(h,ToggleKey,stop);
+        else DeleteVoice(h,root);
+        if(voiceWindow==IntPtr.Zero) volumeAfter=clock.ElapsedMilliseconds+300;
     }
     void Press(int key) {
         IntPtr h = GetForegroundWindow();
         if (!Current(h,key)) return;
         try {
+            if(key==NextTrack || key==PreviousTrack) {
+                RecordingCommand(h,key);
+                return;
+            }
             if (key == PlayPause) {
                 if(clock.ElapsedMilliseconds<nextSend) return;
                 if (voiceWindow==h && clock.ElapsedMilliseconds-lastPress>=300) ReconcileComposer(h);
@@ -682,7 +727,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if (m.Msg == 0x312) {
             int key = m.WParam.ToInt32();
             if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" key "+key);
-            if (key == F8 || key == PlayPause) Press(key);
+            if (key == F8 || key == PlayPause || (trackKeys && (key==NextTrack || key==PreviousTrack))) Press(key);
         } else base.WndProc(ref m);
     }
     Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager sessions;
@@ -741,6 +786,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         DispatchKey();
         FinishWhenReady();
         PreloadStop();
+        RecoverIdle();
+        SetTrackKeys(media && voiceWindow==target && !test);
         KeepTransport();
         if (sessions==null && media && undoUntil!=0 && !claimedDraft) {
             // Reclaim the session once if a web player started after the window was activated.
@@ -769,6 +816,10 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" SMTC "+e.Button);
             if (e.Button == SystemMediaTransportControlsButton.Play || e.Button == SystemMediaTransportControlsButton.Pause)
                 ui.Post(_ => Press(PlayPause),null);
+            else if(e.Button==SystemMediaTransportControlsButton.Next || e.Button==SystemMediaTransportControlsButton.Previous) {
+                int key=e.Button==SystemMediaTransportControlsButton.Next ? NextTrack : PreviousTrack;
+                ui.Post(_ => { if(trackKeys && !closing) Press(key); },null);
+            }
         };
         icon.Icon = SystemIcons.Information;
         maintain=profile.KeepAlive;
@@ -787,6 +838,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     public void Dispose() {
         closing = true;
         timer.Dispose();
+        SetTrackKeys(false);
         stereo.Dispose(); handsFree.Dispose();
         UnregisterHotKey(Handle,F8);
         if (centerKey) UnregisterHotKey(Handle,PlayPause);

@@ -47,7 +47,7 @@ if($Package){
     try {
         $zip=[IO.Compression.ZipFile]::Open($tmp,'Create')
         try {
-            foreach($entry in 'AIHeadsetRemote.exe','headsets.xml','LICENSE','README.md','README.ko.md','README.ja.md','SECURITY.md','CONTRIBUTING.md','docs/demo.gif',
+            foreach($entry in 'AIHeadsetRemote.exe','headsets.xml','LICENSE','README.md','README.ko.md','SECURITY.md','CONTRIBUTING.md','docs/demo.gif',
                 'docs/setup-device.png','docs/setup-buttons.png','docs/setup-options.png'){
                 $from=if($entry -in 'AIHeadsetRemote.exe','headsets.xml'){$out}else{$PSScriptRoot}
                 [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $from $entry),$entry)

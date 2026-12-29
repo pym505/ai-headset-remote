@@ -54,7 +54,7 @@ sealed class SetupForm : Form {
         title.Font = new Font(Font.FontFamily, 16f, FontStyle.Bold);
         title.ForeColor = Ink;
         container.Controls.Add(title, 0, 0);
-        container.Controls.Add(Note("For the Windows Codex app with its interface set to Korean."), 0, 1);
+        container.Controls.Add(Note("For Codex on Windows. Set the Codex interface to English or Korean."), 0, 1);
         container.Controls.Add(steps, 0, 2);
         Controls.Add(container);
         var device = Page("1  Device");

@@ -71,10 +71,10 @@ sealed class HeadsetProfile {
                 p.Stereo=="" || (p.HandsFree!="" && Equal(p.HandsFree,p.Stereo)) ||
                 !(p.MinStep>0 && p.MinStep<=p.MaxStep && p.MaxStep<=1) ||
                 (e.HasAttribute("input") && e.GetAttribute("input")!="endpoint"))
-                throw new InvalidDataException("헤드셋 설정을 확인하세요. "+p.Name);
+                throw new InvalidDataException("Check the headset settings for "+p.Name);
             if(Equal(p.Name,active)) selected=p;
         }
-        if(selected==null) throw new InvalidDataException("active에 지정한 헤드셋이 없습니다.");
+        if(selected==null) throw new InvalidDataException("The active headset is missing from the profile.");
         return selected;
     }
     static bool Flag(XmlElement e,string key) {

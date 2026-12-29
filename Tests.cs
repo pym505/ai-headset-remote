@@ -13,6 +13,28 @@ static class Tests {
               HeadsetControl.ShowDuplicateNotice(new[]{"--settings"}) &&
               !HeadsetControl.ShowDuplicateNotice(new[]{"--startup"}) &&
               !HeadsetControl.ShowDuplicateNotice(new[]{"--test"}),"duplicate notice only on manual launches");
+        const string en="Add files and more", ko="파일 등 추가";
+        Check(HeadsetControl.AddFiles.Matches(en) && HeadsetControl.AddFiles.Matches(ko) &&
+              HeadsetControl.Dictate.ForRow(en)=="Dictate" && HeadsetControl.Dictate.ForRow(ko)=="음성 입력",
+              "English and Korean composer anchors and start buttons");
+        Check(HeadsetControl.StopDictation.Matches("Stop dictation") &&
+              HeadsetControl.StopDictation.Matches("음성 입력 중지") &&
+              HeadsetControl.CancelDictation.ForRow("Stop dictation")=="Cancel dictation" &&
+              HeadsetControl.CancelDictation.ForRow("음성 입력 중지")=="받아쓰기 취소" &&
+              HeadsetControl.StartingDictation.Matches("Starting dictation; click to cancel") &&
+              HeadsetControl.StartingDictation.Matches("받아쓰기 시작 중, 클릭하여 취소"),
+              "English and Korean recording controls");
+        Check(HeadsetControl.SubmitAction(en,"Send")==HeadsetControl.Send &&
+              HeadsetControl.SubmitAction(en,"Steer")==HeadsetControl.Steer &&
+              HeadsetControl.SubmitAction(en,"Send message")==HeadsetControl.SendMessage &&
+              HeadsetControl.SubmitAction(ko,"보내기")==HeadsetControl.Send &&
+              HeadsetControl.SubmitAction(ko,"현재 작업 조정")==HeadsetControl.Steer &&
+              HeadsetControl.SubmitAction(ko,"메시지 보내기")==HeadsetControl.SendMessage,
+              "submit labels match the composer language");
+        Check(HeadsetControl.SubmitAction(en,"보내기")==null && HeadsetControl.SubmitAction(ko,"Send")==null &&
+              HeadsetControl.SubmitAction(en,"Send feedback")==null && HeadsetControl.SubmitAction(en,"send")==null &&
+              HeadsetControl.SubmitAction("unrecognized","Send")==null && HeadsetControl.SubmitAction("Stop dictation","Send")==null &&
+              !HeadsetControl.Dictate.Matches("Stop dictation"),"reject mixed, partial and unknown button names");
         var p=HeadsetProfile.Load(args[0]);
         Check(p.Name=="Y3" && p.KeepAlive && p.Recenter && p.SyncCall,"explicit Y3 default");
         Check(!p.AllowSend && !p.AllowClear && p.AcceptSuggestion && !p.AutoStart,"destructive actions opt in");

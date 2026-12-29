@@ -5,8 +5,8 @@ The most useful first contribution is a [headset compatibility report](https://g
 ## Try a headset
 
 1. Connect one headset. Pause media. Keep sending and full-draft clearing off. Use **Settings → 2 Buttons → Start test** to check each button, and note the volume change as a percentage. Stop the test before saving.
-2. With the Codex interface in Korean, try ten separate start/stop cycles using harmless test words. Try cancellation during a separate recording. Count successful first presses and missed or duplicate actions separately. Stop if an unexpected action occurs.
-3. Include the Windows version, Codex version, utility version, headset model, whether call audio has a separate output, and results before and during dictation. Note if another media player was active.
+2. Set Codex to English or Korean. With the default mappings, try ten separate **+ → speak → +** cycles using harmless test words. In a separate recording, start with **+** or **F8** and cancel with **−**. If you start with the on-screen microphone, stop or cancel on screen. Count successful first presses and missed or duplicate actions separately. Stop if an unexpected action occurs.
+3. Include the Windows version, Codex version and display language, utility version, headset model, whether call audio has a separate output, and results before and during dictation. Note if another media player was active. For detection problems, report whether the installation matches `%ProgramFiles%\WindowsApps\OpenAI.Codex_…__2p2nqsd0c76g0\app\ChatGPT.exe`. An installation on another drive may not be recognized. Do not post your actual path.
 
 Example report format with illustrative data only
 
@@ -37,6 +37,6 @@ Only Codex is supported today. To propose support for another app such as Claude
 
 - Reproduce the behavior on a clean profile and add a focused test in `Tests.cs` when possible. Use fictitious device names and IDs.
 - For button changes, check cancellation, duplicate notifications, focus changes, manual editing, disabled permissions and a missing headset. Verify the default configuration cannot submit or erase a draft.
-- For setup changes, check first run, **Cancel**, **Save**, reopening settings and use without startup registration. Update all three READMEs when changing labels or setup steps.
+- For setup changes, check first run, **Cancel**, **Save**, reopening settings and use without startup registration. Update both READMEs when changing labels or setup steps.
 - Run `.\build.ps1 -Test` and `git diff --check`. Review staged files and commit author metadata before pushing. Keep private settings and generated binaries out of source control.
 - In your pull request, distinguish automated checks from physical hardware tests. Mention what remains untested. Contributions use the [MIT license](LICENSE).

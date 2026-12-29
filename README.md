@@ -2,11 +2,11 @@
 
 **Press + to dictate. Press + again to put the text in Codex.** Review the draft before you send it, or give a headset button permission to send.
 
-[English](README.md) · [한국어](README.ko.md) · [日本語](README.ja.md)　|　[Releases](https://github.com/pym505/ai-headset-remote/releases) · [Privacy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+[English](README.md) · [한국어](README.ko.md)　|　[Releases](https://github.com/pym505/ai-headset-remote/releases) · [Privacy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 **v0.1.0 beta** · Windows x64 · .NET Framework 4.8 · MIT
 
-This independent beta supports **only the Codex desktop app for Windows with the Korean interface**. Setup is in English. Dictation runs in Codex, so the utility needs no separate API key.
+This independent beta controls the **Windows Codex desktop app**. It automatically recognizes **English and Korean** Codex controls. Setup is in English. Dictation runs in Codex, so the utility needs no separate API key.
 
 ![Simulated headset controls and the corresponding Codex draft](docs/demo.gif)
 
@@ -17,7 +17,7 @@ This independent beta supports **only the Codex desktop app for Windows with the
 | Press once | What happens |
 | --- | --- |
 | **Volume +** | Bring the open Codex window forward and start dictation. Press again to finish and transcribe. |
-| **Volume −** | Cancel dictation. An existing draft stays intact unless you enable clearing. |
+| **Volume −** | Cancel dictation started with **+** or **F8**. An existing draft stays intact unless you enable clearing. |
 | **Center** (Play/Pause) | In an empty draft, press Tab to accept a suggestion. Tab may move focus if there is no suggestion. Sending is off by default. |
 | **F8** | Toggle dictation while Codex is in front. |
 
@@ -52,7 +52,7 @@ Finish any active dictation. Only one copy runs at a time. If an older or curren
 
 ### Set up your headset
 
-1. Connect one headset. Open Codex in Korean and check its **음성 입력** button with a disposable draft. If the microphone is wrong, see [Audio routing](#audio-routing).
+1. Connect one headset. In Codex, select **Dictate** (음성 입력) and try a few test words. **If you start dictation on screen, finish it on screen** with **Stop dictation** (음성 입력 중지) or **Cancel dictation** (받아쓰기 취소). The − shortcut only cancels recordings started through the utility. If the microphone is wrong, see [Audio routing](#audio-routing).
 2. **1 Device** — Select the same headset under **Microphone** and **Stereo output**. Choose **Hands-free output** only if Windows lists a separate call output. Check **Device name**. For Bluetooth, use the paired name. Do not select the PC speakers here. For a KIMOKU Y3, try **Use Y3 preset** and double-check the devices. Use **Refresh** after reconnecting.
 3. **2 Buttons** — Pause other media and choose **Start test**. Tap +, − and Center separately, waiting for each result. If the volume step is stable, choose **Use measured step** to set the range, then **Stop test**. Testing checks incoming signals without starting dictation, deleting a draft or sending a message. Other media players may still react.
 4. **3 Options** — Leave sending and clearing off for the first test. Select **Save**. Try **+ → speak → +** and check that text appears in Codex. Try **+ → −** to cancel a second recording.
@@ -82,7 +82,7 @@ Turn off **Accept suggestions in an empty draft** if you do not want the Tab sho
 
 ### Before enabling send or clear
 
-- **Allow sending messages** can submit typed or edited text in the foreground Codex window. During a task, this can invoke **현재 작업 조정**. **Allow clearing the whole draft** erases the entire draft, including typed text. Test with disposable text.
+- **Allow sending messages** can submit typed or edited text in the foreground Codex window via **Send** or **Send message**. During a task, it can invoke **Steer** (현재 작업 조정). **Allow clearing the whole draft** erases the entire draft, including typed text. Test with disposable text.
 - Just after stopping, an enabled action can wait up to 8 seconds for the transcript in the same editor. Typing, clicking, scrolling or switching windows cancels the wait. Moving the pointer alone is allowed. Wait for the draft to appear if you want to review it first.
 - If text is already visible while the editor is read-only or Send is unavailable, the utility checks for up to 0.5 seconds that the same draft is ready. It never retries an already invoked send.
 - Windows can also deliver Play/Pause from a keyboard or media panel. Adjusting the selected headset’s volume in Windows can look like a button press. Leave risky actions disabled if you share controls.
@@ -98,7 +98,11 @@ Selecting a headset identifies the controls. **Codex opens the microphone.** The
 | Missing device or no response | Reconnect, disconnect other active headsets or Bluetooth audio devices, then use **Refresh**. Control can stop when devices conflict. |
 | A tap is missed | Test each button. Check the hands-free output and try again away from the volume limits. Use F8 or Codex’s on-screen controls if a press is missed. |
 | Center pauses a video | Bring Codex forward. A browser can own the media session. Avoid repeated presses when sending is enabled. |
-| Tests work but Codex does nothing | Check the Korean app interface and microphone permission. A Codex update can change the accessible button names. |
+| Tests work but Codex does nothing | Check the installation path below, the Codex display language (English or Korean) and microphone permission. A Codex update can change accessible button names. |
+
+**Installation path.** The utility recognizes Codex only when its executable matches `%ProgramFiles%\WindowsApps\OpenAI.Codex_…__2p2nqsd0c76g0\app\ChatGPT.exe`. The ellipsis represents the variable package details. Codex installed on another drive or outside this folder may go undetected even when the button test passes.
+
+**English interface.** English button labels have been checked against installed Codex resources and tested in a simulation. A live headset test with Codex displayed in English is still pending.
 
 Windows must identify the device as Bluetooth audio or as USB headphones, a USB headset or a USB microphone. USB speakers are excluded.
 

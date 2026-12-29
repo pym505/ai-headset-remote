@@ -144,9 +144,40 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         }
     }
     static readonly Condition ButtonCondition = new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button);
-    static AutomationElement One(AutomationElement root, string name, AutomationElement row) {
-        var matches = root.FindAll(TreeScope.Descendants,new AndCondition(ButtonCondition,
-            new PropertyCondition(AutomationElement.NameProperty,name)));
+    // Match accessible names from the composer, independent of the Windows display language.
+    internal sealed class ButtonLabel {
+        readonly string en, ko;
+        internal ButtonLabel(string english, string korean) { en=english; ko=korean; }
+        internal bool Matches(string name) { return name==en || name==ko; }
+        internal string ForRow(string anchor) {
+            if(anchor==AddFiles.en || anchor==StopDictation.en) return en;
+            if(anchor==AddFiles.ko || anchor==StopDictation.ko) return ko;
+            return null;
+        }
+        static Condition Named(string value) {
+            return new PropertyCondition(AutomationElement.NameProperty,value);
+        }
+        internal Condition Names() { return new OrCondition(Named(en),Named(ko)); }
+    }
+    internal static readonly ButtonLabel
+        AddFiles=new ButtonLabel("Add files and more","파일 등 추가"),
+        Dictate=new ButtonLabel("Dictate","음성 입력"),
+        StopDictation=new ButtonLabel("Stop dictation","음성 입력 중지"),
+        CancelDictation=new ButtonLabel("Cancel dictation","받아쓰기 취소"),
+        StartingDictation=new ButtonLabel("Starting dictation; click to cancel","받아쓰기 시작 중, 클릭하여 취소"),
+        Send=new ButtonLabel("Send","보내기"),
+        Steer=new ButtonLabel("Steer","현재 작업 조정"),
+        SendMessage=new ButtonLabel("Send message","메시지 보내기");
+
+    static AutomationElement One(AutomationElement root, ButtonLabel label, AutomationElement row) {
+        Condition names;
+        if(row==null) names=label.Names();
+        else {
+            string name=label.ForRow(row.Current.Name);
+            if(name==null) return null;
+            names=new PropertyCondition(AutomationElement.NameProperty,name);
+        }
+        var matches = root.FindAll(TreeScope.Descendants,new AndCondition(ButtonCondition,names));
         AutomationElement match = null;
         foreach (AutomationElement b in matches) {
             if (!b.Current.IsEnabled || b.Current.IsOffscreen) continue;
@@ -163,13 +194,13 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     }
     static AutomationElement FindVoice(IntPtr h) {
         var root = AutomationElement.FromHandle(h);
-        var stop = One(root,"음성 입력 중지",null);
+        var stop = One(root,StopDictation,null);
         if (stop != null)
-            return One(root,"받아쓰기 취소",null) == null ? null : stop;
-        var add = One(root,"파일 등 추가",null);
+            return One(root,CancelDictation,stop) == null ? null : stop;
+        var add = One(root,AddFiles,null);
         if (add == null) return null;
         var box = TreeWalker.ControlViewWalker.GetParent(add);
-        return box == null ? null : One(box,"음성 입력",add);
+        return box == null ? null : One(box,Dictate,add);
     }
     void Check() {
         Console.WriteLine("connected={0} active={1} F8={2} media={3}",Connected(),target!=IntPtr.Zero,keyboard,media);
@@ -405,7 +436,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if(pendingKey==0) return;
         if(clock.ElapsedMilliseconds>activateUntil) {
             pendingKey=0;
-            icon.ShowBalloonTip(1800,profile.Name,"ChatGPT 창을 열고 다시 눌러주세요.",ToolTipIcon.Info);
+            icon.ShowBalloonTip(1800,profile.Name,"Open Codex and try again.",ToolTipIcon.Info);
         } else if(target==pendingWindow && Current(target,pendingKey)) {
             int key=pendingKey; pendingKey=0;
             // A queued minus was a cancellation, never a request to erase a later draft.
@@ -499,11 +530,13 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         // Defer to the message loop if another input arrived during UI checks.
         return !InputPending();
     }
-    bool Click(IntPtr h, int key, AutomationElement b, string name, AutomationElement queuedEdit=null) {
-        if (b == null || b.Current.Name != name || !b.Current.IsEnabled || b.Current.IsOffscreen) return false;
+    bool Click(IntPtr h, int key, AutomationElement b, ButtonLabel label, AutomationElement queuedEdit=null) {
+        if (b==null) return false;
+        string name=b.Current.Name;
+        if (!label.Matches(name) || !b.Current.IsEnabled || b.Current.IsOffscreen) return false;
         var invoke = (InvokePattern)b.GetCurrentPattern(InvokePattern.Pattern);
         if (!Current(h,key) || b.Current.Name != name) return false;
-        if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" click "+key+" "+(name=="음성 입력"?"start":name=="음성 입력 중지"?"finish":key==DeleteKey?"cancel":"send"));
+        if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" click "+key+" "+(label==Dictate?"start":label==StopDictation?"finish":key==DeleteKey?"cancel":"send"));
         if (test || (verify && key == PlayPause)) Console.WriteLine("test {0} => {1}",key,name);
         else {
             if(queuedEdit!=null && !CanCommit(h,queuedEdit)) return false;
@@ -549,10 +582,10 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             }
             if (transcript == null) {
                 // Wait until dictation has handed the editor back to the user.
-                var add = One(AutomationElement.FromHandle(target),"파일 등 추가",null);
+                var add = One(AutomationElement.FromHandle(target),AddFiles,null);
                 if (add == null) return;
                 var box = TreeWalker.ControlViewWalker.GetParent(add);
-                if (box == null || One(box,"음성 입력",add) == null) return;
+                if (box == null || One(box,Dictate,add) == null) return;
                 var edit = Editor(add);
                 if (edit == null) return;
                 string value = Value(edit);
@@ -585,41 +618,48 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if(voiceWindow!=h) return;
         AutomationElement stop=null, cancel=null;
         try {
-            if(Usable(cachedCancel,"받아쓰기 취소") && Usable(cachedStop,"음성 입력 중지") && SameRow(cachedStop,cachedCancel)) {
+            if(Usable(cachedCancel,CancelDictation) && Usable(cachedStop,StopDictation) && SameRow(cachedStop,cachedCancel)) {
                 stop=cachedStop;
                 cancel=cachedCancel;
             }
         } catch(ElementNotAvailableException) { }
         if(cancel==null) {
-            stop=One(root,"음성 입력 중지",null);
-            cancel=stop==null ? One(root,"받아쓰기 시작 중, 클릭하여 취소",null)
-                              : One(root,"받아쓰기 취소",stop);
+            stop=One(root,StopDictation,null);
+            cancel=stop==null ? One(root,StartingDictation,null)
+                              : One(root,CancelDictation,stop);
         }
-        string action=stop==null ? "받아쓰기 시작 중, 클릭하여 취소" : "받아쓰기 취소";
+        var action=stop==null ? StartingDictation : CancelDictation;
         if(cancel!=null && Click(h,DeleteKey,cancel,action)) {
             restoreUntil=clock.ElapsedMilliseconds+3000;
             voiceWindow=IntPtr.Zero;
             restartUntil=restoreUntil;
             ResetDraft();
         }
-        if(cancel==null && One(root,"파일 등 추가",null)!=null) voiceWindow=IntPtr.Zero;
+        if(cancel==null && One(root,AddFiles,null)!=null) voiceWindow=IntPtr.Zero;
     }
     static bool SameRow(AutomationElement a,AutomationElement b) {
         var x=a.Current.BoundingRectangle;
         var y=b.Current.BoundingRectangle;
         return !x.IsEmpty && !y.IsEmpty && x.Top<y.Bottom && x.Bottom>y.Top;
     }
-    static bool Usable(AutomationElement button,string name) {
-        return button!=null && button.Current.Name==name && button.Current.IsEnabled && !button.Current.IsOffscreen;
+    static bool Usable(AutomationElement button,ButtonLabel label) {
+        return button!=null && label.Matches(button.Current.Name) && button.Current.IsEnabled && !button.Current.IsOffscreen;
+    }
+    internal static ButtonLabel SubmitAction(string anchor,string name) {
+        if(!AddFiles.Matches(anchor) || String.IsNullOrEmpty(name)) return null;
+        if(name==Send.ForRow(anchor)) return Send;
+        if(name==Steer.ForRow(anchor)) return Steer;
+        if(name==SendMessage.ForRow(anchor)) return SendMessage;
+        return null;
     }
     static AutomationElement SendButton(AutomationElement box,AutomationElement add) {
-        return One(box,"보내기",add) ?? One(box,"현재 작업 조정",add) ?? One(box,"메시지 보내기",add);
+        return One(box,Send,add) ?? One(box,Steer,add) ?? One(box,SendMessage,add);
     }
     AutomationElement Composer(AutomationElement root) {
-        try { if(Usable(cachedAdd,"파일 등 추가")) return cachedAdd; }
+        try { if(Usable(cachedAdd,AddFiles)) return cachedAdd; }
         catch(ElementNotAvailableException) { }
         cachedSend=null;
-        return One(root,"파일 등 추가",null);
+        return One(root,AddFiles,null);
     }
     void ClearComposer(IntPtr h,AutomationElement root,bool queued) {
         var add=Composer(root);
@@ -674,8 +714,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             if(!queued) WaitForControl(edit,id,draft,false);
             return;
         }
-        string action = send.Current.Name;
-        if (action != "보내기" && action != "현재 작업 조정" && action != "메시지 보내기") return;
+        var action=SubmitAction(add.Current.Name,send.Current.Name);
+        if(action==null) return;
         // Windows can deliver the same physical press via SMTC and WM_HOTKEY.
         nextSend=clock.ElapsedMilliseconds+380;
         if (Click(h,PlayPause,send,action,queued ? edit : null)) {
@@ -684,7 +724,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         } else if(queued) nextSend=0;
     }
     void EndVoice(IntPtr h, int key, AutomationElement button) {
-        if (!Click(h,key,button,"음성 입력 중지")) return;
+        if (!Click(h,key,button,StopDictation)) return;
         if (recording && sourceEditor != null) undoUntil=clock.ElapsedMilliseconds+12000;
         allowQuickClear=undoUntil!=0;
         if(undoUntil==0) DropQueue();
@@ -701,9 +741,9 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         preloadAfter=clock.ElapsedMilliseconds+550;
         try {
             var root=AutomationElement.FromHandle(target);
-            var stop=One(root,"음성 입력 중지",null);
+            var stop=One(root,StopDictation,null);
             if(stop!=null) {
-                cachedCancel=One(root,"받아쓰기 취소",null);
+                cachedCancel=One(root,CancelDictation,stop);
                 if(cachedCancel!=null) cachedStop=stop;
             }
         } catch(Exception) { cachedStop=null; }
@@ -713,17 +753,17 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if (clock.ElapsedMilliseconds >= stopUntil || !recording) { stopUntil=0; return; }
         try {
             var stop=FindVoice(target);
-            if (stop != null && stop.Current.Name == "음성 입력 중지") EndVoice(target,F8,stop);
+            if (stop != null && StopDictation.Matches(stop.Current.Name)) EndVoice(target,F8,stop);
             else if (stop != null) ResetDraft();
         } catch (Exception) { stopUntil=0; }
     }
     // A click on Codex's own stop/cancel button bypasses EndVoice.
     void ReconcileComposer(IntPtr h) {
         if(!recording && voiceWindow!=h) return;
-        var add=One(AutomationElement.FromHandle(h),"파일 등 추가",null);
+        var add=One(AutomationElement.FromHandle(h),AddFiles,null);
         if(add==null) return;
         var box=TreeWalker.ControlViewWalker.GetParent(add);
-        if(box==null || One(box,"음성 입력",add)==null) return;
+        if(box==null || One(box,Dictate,add)==null) return;
         ResetDraft();
         voiceWindow=IntPtr.Zero;
         restoreUntil=clock.ElapsedMilliseconds+3000;
@@ -736,7 +776,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         checkComposerAfter=clock.ElapsedMilliseconds+450;
         try {
             if(cachedStop!=null && !cachedStop.Current.IsOffscreen && cachedStop.Current.IsEnabled &&
-               cachedStop.Current.Name=="음성 입력 중지") return;
+               StopDictation.Matches(cachedStop.Current.Name)) return;
         } catch(Exception) { cachedStop=null; }
         try { ReconcileComposer(target); }
         catch(Exception) { cachedAdd=null; }
@@ -771,8 +811,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         int action=TrackAction(key==NextTrack ? profile.PlusAction : profile.MinusAction);
         if(action==0 || voiceWindow!=h || !Current(h,PlayPause)) return;
         var root=AutomationElement.FromHandle(h);
-        var stop=One(root,"음성 입력 중지",null);
-        if(stop==null || One(root,"받아쓰기 취소",stop)==null) return;
+        var stop=One(root,StopDictation,null);
+        if(stop==null || One(root,CancelDictation,stop)==null) return;
         DropQueue();
         if(action==ToggleKey) EndVoice(h,ToggleKey,stop);
         else CancelRecording(h,root);
@@ -833,29 +873,29 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 }
                 return;
             }
-            var anchor=One(root,"파일 등 추가",null);
+            var anchor=One(root,AddFiles,null);
             AutomationElement button=null;
             if (anchor!=null) {
                 var box=TreeWalker.ControlViewWalker.GetParent(anchor);
-                if(box!=null) button=One(box,"음성 입력",anchor);
+                if(box!=null) button=One(box,Dictate,anchor);
             } else if (key!=ToggleKey || !pendingStartOnly) {
                 // A stale stop button belongs to the last recording. Retry the start below.
-                button=One(root,"음성 입력 중지",null);
-                if(button!=null && One(root,"받아쓰기 취소",button)==null) return;
+                button=One(root,StopDictation,null);
+                if(button!=null && One(root,CancelDictation,button)==null) return;
             }
             if (button == null) {
                 if (key == ToggleKey && !recording && pendingWindow==h &&
                     clock.ElapsedMilliseconds < activateUntil) pendingKey=key;
                 if (recording && One(root,
-                        "받아쓰기 시작 중, 클릭하여 취소",null) != null)
+                        StartingDictation,null) != null)
                     stopUntil=clock.ElapsedMilliseconds+7000;
                 return;
             }
-            if (button.Current.Name == "음성 입력 중지") {
+            if (StopDictation.Matches(button.Current.Name)) {
                 EndVoice(h,key,button);
                 return;
             }
-            if (button.Current.Name != "음성 입력") return;
+            if (!Dictate.Matches(button.Current.Name)) return;
             ResetDraft();
             try {
                 var edit=Editor(anchor);
@@ -863,7 +903,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             } catch (Exception) { ResetDraft(); } // A missing editor disables queued sending.
             stereoBeforeMic=stereo==null ? -1 : stereo.Last;
             restoreUntil=restartUntil=0;
-            recording=Click(h,key,button,"음성 입력");
+            recording=Click(h,key,button,Dictate);
             voiceWindow=recording?h:IntPtr.Zero;
             if(recording) {
                 preloadAfter=clock.ElapsedMilliseconds+450;
@@ -872,7 +912,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             lastPress=clock.ElapsedMilliseconds;
         } catch (Exception) {
             ResetDraft();
-            if (!test) icon.ShowBalloonTip(2000,profile.Name,"입력창의 마이크 상태를 확인하세요.",ToolTipIcon.Warning);
+            if (!test) icon.ShowBalloonTip(2000,profile.Name,"Check the microphone button in the Codex composer.",ToolTipIcon.Warning);
         }
     }
     protected override void WndProc(ref Message m) {

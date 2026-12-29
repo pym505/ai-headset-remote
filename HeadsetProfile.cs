@@ -49,8 +49,8 @@ sealed class HeadsetProfile {
     }
     public int Direction(float delta, bool stopping) {
         float magnitude=Math.Abs(delta);
-        // Two upward changes can arrive in the same Windows notification during a call.
-        if(stopping && delta>=2*MinStep && delta<=2*MaxStep) return 1;
+        // Two same-direction changes can arrive in the same Windows notification during a call.
+        if(stopping && magnitude>=2*MinStep && magnitude<=2*MaxStep) return Math.Sign(delta);
         if(magnitude<MinStep || magnitude>MaxStep) return 0;
         return Math.Sign(delta);
     }

@@ -14,8 +14,12 @@ static class Tests {
         Check(HeadsetProfile.CallBaseline(1f)<0.8f && HeadsetProfile.CallBaseline(0.6f)<0.6f &&
               HeadsetProfile.CallBaseline(0f)>0.2f,"call baseline leaves volume headroom");
         Check(p.Direction(8f/127,false)==1 && p.Direction(-1f/15,true)==-1,"standard taps");
-        Check(p.Direction(0.1259831f,true)==1 && p.Direction(0.1259831f,false)==0,"coalesced stop only");
-        Check(p.Direction(-0.1259831f,true)==0 && p.Direction(.3f,true)==0,"ignore jumps");
+        Check(p.Direction(0.1259831f,true)==1 && p.Direction(0.1259831f,false)==0,"coalesced stop during recording");
+        Check(p.Direction(-0.1259831f,true)==-1 && p.Direction(-0.1259831f,false)==0,"coalesced cancel during recording only");
+        Check(p.Direction(-.3f,true)==0 && p.Direction(.3f,true)==0,"ignore jumps");
+        Check(!HeadsetControl.Interrupts(0,0) && HeadsetControl.Interrupts(0,1) &&
+              HeadsetControl.Interrupts(0,0x400) && HeadsetControl.Interrupts(1,0),
+              "only pointer movement leaves a queued action intact");
         var devices=new Dictionary<string,string>{{"a","Y3"},{"b","Y30"}};
         Check(HeadsetProfile.Match(devices,"Y3")=="a" && HeadsetProfile.Match(devices,"Y")==null,"exact device name");
         devices.Add("c","Y3");

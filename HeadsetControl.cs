@@ -283,7 +283,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     long volumeAfter, activateUntil;
     IntPtr pendingWindow;
     int pendingKey;
-    bool pendingStartOnly;
+    bool pendingStartOnly, allowQuickClear;
     IntPtr voiceWindow;
     volatile bool online;
     float stereoBeforeMic=-1;
@@ -320,6 +320,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             restoreUntil=0;
         }
         if(callRestart) key=ToggleKey;
+        else if(key==0 && callKey==DeleteKey && undoUntil!=0 && clock.ElapsedMilliseconds<=restartUntil)
+            key=DeleteKey; // HFP may still be the only endpoint just after stop.
         if(voiceWindow!=IntPtr.Zero) {
             // Entering hands-free mirrors its current level onto stereo without a tap.
             if (callKey!=0) key=callKey;
@@ -333,7 +335,9 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             if (stereo.Last>0.78f || stereo.Last<0.15f) stereo.Recenter(40/127f);
             if (handsFree.Last<0.21f || handsFree.Last>0.81f) handsFree.Recenter(0.6f);
         }
-        if(key==0 || clock.ElapsedMilliseconds<volumeAfter) return;
+        if(key==0 || (clock.ElapsedMilliseconds<volumeAfter &&
+                !(key==DeleteKey && allowQuickClear && undoUntil!=0))) return;
+        allowQuickClear=false;
         if(key==DeleteKey && pendingKey==ToggleKey && pendingStartOnly) {
             pendingKey=0; // Cancel a queued restart without deleting the last result.
             volumeAfter=clock.ElapsedMilliseconds+300;
@@ -358,7 +362,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             if(verify) Console.WriteLine("activate "+h);
             SelectApp(h);
         }
-        sendWhenReady=0;
+        if(key!=ToggleKey || earlyCenter==0) DropQueue();
         pendingKey=key;
         pendingWindow=h;
         // Give dictation time to hand the composer back after a quick second recording.
@@ -379,29 +383,53 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     }
     string editorId, initialText, transcript;
     AutomationElement sourceEditor;
-    long undoUntil, stopUntil, sendWhenReady, preloadAfter, earlyCenter;
-    uint inputAtPress;
+    long undoUntil, stopUntil, actionUntil, preloadAfter, earlyCenter;
+    AutomationElement cachedStop, cachedCancel, cachedAdd, cachedSend;
+    bool recording, claimedDraft, clearWhenReady;
+    // Observe only while an action is queued. Keyboard headers carry no key values.
     [StructLayout(LayoutKind.Sequential)]
-    struct LastInput { public uint size, time; }
-    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
-    // Only compare timestamps. No key values are collected.
-    static bool LastActivity(out uint time) {
-        var info=new LastInput { size=8 };
-        bool ok=GetLastInputInfo(ref info);
-        time=info.time;
-        return ok;
+    struct InputDevice { public ushort page, usage; public uint flags; public IntPtr window; }
+    [DllImport("user32.dll")] static extern bool RegisterRawInputDevices(InputDevice[] devices,uint count,uint size);
+    [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr raw,uint command,IntPtr data,ref uint size,uint header);
+    bool watchingInput, interrupted;
+    bool WatchInput(bool enable) {
+        if(enable==watchingInput) return !enable || !interrupted;
+        uint flags=enable ? 0x100u : 1u; // INPUTSINK / REMOVE
+        var mouse=new InputDevice { page=1, usage=2, flags=flags, window=enable ? Handle : IntPtr.Zero };
+        var keyboard=mouse; keyboard.usage=6;
+        if(!RegisterRawInputDevices(new[]{mouse,keyboard},2,(uint)Marshal.SizeOf(mouse))) return false;
+        watchingInput=enable;
+        interrupted=false;
+        return true;
     }
-    bool Uninterrupted() {
-        uint current;
-        return LastActivity(out current) && current==inputAtPress;
+    internal static bool Interrupts(uint type,ushort buttons) {
+        return type!=0 || buttons!=0; // Ignore pointer motion only.
     }
-    AutomationElement cachedStop, cachedAdd;
-    bool recording, claimedDraft;
-
+    static bool InterruptsWait(IntPtr raw) {
+        uint header=(uint)(8+2*IntPtr.Size), size=header;
+        IntPtr data=Marshal.AllocHGlobal((int)header+24);
+        try {
+            if(GetRawInputData(raw,0x10000005,data,ref size,header)!=header) return true;
+            if(Marshal.ReadInt32(data)!=0) return true;
+            size=header+24;
+            if(GetRawInputData(raw,0x10000003,data,ref size,header)!=header+24) return true;
+            return Interrupts(0,(ushort)Marshal.ReadInt16(data,(int)header+4));
+        } finally { Marshal.FreeHGlobal(data); }
+    }
+    [DllImport("user32.dll")] static extern uint GetQueueStatus(uint flags);
+    static bool InputPending() { return (GetQueueStatus(0x0400) >> 16)!=0; } // QS_RAWINPUT
+    bool Uninterrupted() { return watchingInput && !interrupted; }
+    void DropQueue() {
+        actionUntil=earlyCenter=0;
+        clearWhenReady=false;
+        WatchInput(false);
+    }
     void ResetDraft() {
         recording = false;
-        undoUntil = stopUntil = sendWhenReady = preloadAfter = earlyCenter = 0;
-        cachedStop = cachedAdd = null;
+        DropQueue();
+        allowQuickClear=false;
+        undoUntil = stopUntil = preloadAfter = 0;
+        cachedStop = cachedCancel = cachedAdd = cachedSend = null;
         syncCallAfter=0;
         editorId = initialText = transcript = null;
         sourceEditor = null;
@@ -430,33 +458,46 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     bool Current(IntPtr h, int key) {
         return h == target && h == GetForegroundWindow() && IsApp(h) && (key == F8 || (media && Connected() && (key!=PlayPause || profile.Exclusive())));
     }
-    bool Click(IntPtr h, int key, AutomationElement b, string name) {
+    bool CanCommit(IntPtr h,AutomationElement edit) {
+        if(Identity(edit)!=editorId || Value(edit)!=transcript || GetForegroundWindow()!=h ||
+           !Uninterrupted() || clock.ElapsedMilliseconds>=actionUntil) {
+            DropQueue();
+            return false;
+        }
+        // Defer to the message loop if another input arrived during UI checks.
+        return !InputPending();
+    }
+    bool Click(IntPtr h, int key, AutomationElement b, string name, AutomationElement queuedEdit=null) {
         if (b == null || b.Current.Name != name || !b.Current.IsEnabled || b.Current.IsOffscreen) return false;
         var invoke = (InvokePattern)b.GetCurrentPattern(InvokePattern.Pattern);
         if (!Current(h,key) || b.Current.Name != name) return false;
         if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" click "+key+" "+(name=="음성 입력"?"start":name=="음성 입력 중지"?"finish":key==DeleteKey?"cancel":"send"));
         if (test || (verify && key == PlayPause)) Console.WriteLine("test {0} => {1}",key,name);
-        else invoke.Invoke();
+        else {
+            if(queuedEdit!=null && !CanCommit(h,queuedEdit)) return false;
+            invoke.Invoke();
+        }
         return true;
     }
     static bool Ready(string saved, string current, string before, string after, long remaining) {
         return saved != null && saved == current && remaining > 0 &&
             !string.IsNullOrWhiteSpace(after) && after != before;
     }
-    // A queued center press is valid for one recording and its unchanged editor only.
-    void TryQueuedSend() {
-        if(sendWhenReady==0) return;
-        if(clock.ElapsedMilliseconds>=sendWhenReady || !Uninterrupted() || pendingKey!=0 || !Current(target,PlayPause)) {
-            sendWhenReady=0;
+    // A queued center or minus press is valid for one recording and its unchanged editor only.
+    void TryQueuedAction() {
+        if(actionUntil==0) return;
+        if(clock.ElapsedMilliseconds>=actionUntil || !Uninterrupted() || pendingKey!=0 || !Current(target,PlayPause)) {
+            DropQueue();
             return;
         }
-        if(transcript==null) return;
-        if(!IsInsertion(initialText,transcript)) { sendWhenReady=0; return; }
-        HandleCenter(target,AutomationElement.FromHandle(target),true);
+        if(transcript==null || InputPending()) return;
+        if(!IsInsertion(initialText,transcript)) { DropQueue(); return; }
+        var root=AutomationElement.FromHandle(target);
+        if(clearWhenReady) ClearComposer(target,root,true);
+        else HandleCenter(target,root,true);
     }
     void TrackResult() {
         if (undoUntil == 0) return;
-        if(sendWhenReady!=0 && clock.ElapsedMilliseconds>=sendWhenReady) sendWhenReady=0;
         try {
             if (clock.ElapsedMilliseconds >= undoUntil || sourceEditor == null) {
                 ResetDraft(); return;
@@ -473,16 +514,19 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 if (!Ready(editorId,Identity(edit),initialText,value,undoUntil-clock.ElapsedMilliseconds)) {
                     // Allow a brief UI update after the microphone button reappears.
                     if (editorId != Identity(edit)) ResetDraft();
-                    else undoUntil=Math.Min(undoUntil,clock.ElapsedMilliseconds+650);
+                    else if(actionUntil==0) undoUntil=Math.Min(undoUntil,clock.ElapsedMilliseconds+650);
                     return;
                 }
                 sourceEditor = edit;
                 cachedAdd = add;
                 if (verify) Console.WriteLine("transcript ready");
                 transcript = value;
+                cachedSend=SendButton(box,add);
                 undoUntil = clock.ElapsedMilliseconds + 60000;
+                // Let keyboard/click notices queued during UI Automation run before acting.
+                return;
             } else if (sourceEditor.Current.IsOffscreen || Value(sourceEditor) != transcript) ResetDraft();
-            TryQueuedSend();
+            TryQueuedAction();
         } catch (Exception) { ResetDraft(); }
     }
     // Only send a queued result when it is an insertion into the original draft.
@@ -494,9 +538,18 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     }
     void CancelRecording(IntPtr h,AutomationElement root) {
         if(voiceWindow!=h) return;
-        var stop=One(root,"음성 입력 중지",null);
-        var cancel=stop==null ? One(root,"받아쓰기 시작 중, 클릭하여 취소",null)
-                               : One(root,"받아쓰기 취소",stop);
+        AutomationElement stop=null, cancel=null;
+        try {
+            if(Usable(cachedCancel,"받아쓰기 취소") && Usable(cachedStop,"음성 입력 중지") && SameRow(cachedStop,cachedCancel)) {
+                stop=cachedStop;
+                cancel=cachedCancel;
+            }
+        } catch(ElementNotAvailableException) { }
+        if(cancel==null) {
+            stop=One(root,"음성 입력 중지",null);
+            cancel=stop==null ? One(root,"받아쓰기 시작 중, 클릭하여 취소",null)
+                              : One(root,"받아쓰기 취소",stop);
+        }
         string action=stop==null ? "받아쓰기 시작 중, 클릭하여 취소" : "받아쓰기 취소";
         if(cancel!=null && Click(h,DeleteKey,cancel,action)) {
             restoreUntil=clock.ElapsedMilliseconds+3000;
@@ -506,29 +559,45 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         }
         if(cancel==null && One(root,"파일 등 추가",null)!=null) voiceWindow=IntPtr.Zero;
     }
-    void ClearComposer(IntPtr h,AutomationElement root) {
-        var add=One(root,"파일 등 추가",null);
+    static bool SameRow(AutomationElement a,AutomationElement b) {
+        var x=a.Current.BoundingRectangle;
+        var y=b.Current.BoundingRectangle;
+        return !x.IsEmpty && !y.IsEmpty && x.Top<y.Bottom && x.Bottom>y.Top;
+    }
+    static bool Usable(AutomationElement button,string name) {
+        return button!=null && button.Current.Name==name && button.Current.IsEnabled && !button.Current.IsOffscreen;
+    }
+    static AutomationElement SendButton(AutomationElement box,AutomationElement add) {
+        return One(box,"보내기",add) ?? One(box,"현재 작업 조정",add) ?? One(box,"메시지 보내기",add);
+    }
+    AutomationElement Composer(AutomationElement root) {
+        try { if(Usable(cachedAdd,"파일 등 추가")) return cachedAdd; }
+        catch(ElementNotAvailableException) { }
+        cachedSend=null;
+        return One(root,"파일 등 추가",null);
+    }
+    void ClearComposer(IntPtr h,AutomationElement root,bool queued) {
+        var add=Composer(root);
         var edit=Editor(add);
         if(edit==null || test || verify) return;
         var value=(ValuePattern)edit.GetCurrentPattern(ValuePattern.Pattern);
         string id=Identity(edit), draft=Value(edit);
         if(value.Current.IsReadOnly || draft.Length==0) return;
         if(!profile.Exclusive() || Identity(Editor(add))!=id || Value(edit)!=draft || !Current(h,DeleteKey)) return;
-        ResetDraft();
+        if(queued && !CanCommit(h,edit)) return;
         value.SetValue("");
+        ResetDraft();
     }
     long nextSend;
     void HandleCenter(IntPtr h, AutomationElement root, bool queued) {
         // The live foreground composer decides when sending is available.
         if (clock.ElapsedMilliseconds < nextSend) return;
-        var add=cachedAdd;
-        if(add==null || add.Current.IsOffscreen || !add.Current.IsEnabled || add.Current.Name!="파일 등 추가")
-            add=One(root,"파일 등 추가",null);
+        var add=Composer(root);
         var edit = Editor(add);
         if (edit == null) return;
         string id=Identity(edit), draft=Value(edit);
-        if(queued && (!Uninterrupted() || id!=editorId || draft!=transcript || clock.ElapsedMilliseconds>=sendWhenReady)) {
-            sendWhenReady=0;
+        if(queued && (!Uninterrupted() || id!=editorId || draft!=transcript || clock.ElapsedMilliseconds>=actionUntil)) {
+            DropQueue();
             return;
         }
         if (string.IsNullOrWhiteSpace(draft)) {
@@ -544,25 +613,29 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         }
         var box = TreeWalker.ControlViewWalker.GetParent(add);
         if (box == null) return;
-        var send = One(box,"보내기",add) ?? One(box,"현재 작업 조정",add) ?? One(box,"메시지 보내기",add);
+        var send=cachedSend;
+        try {
+            if(send!=null && (send.Current.IsOffscreen || !send.Current.IsEnabled ||
+                !SameRow(send,add) || !Automation.Compare(TreeWalker.ControlViewWalker.GetParent(send),box))) send=null;
+        } catch(ElementNotAvailableException) { send=null; }
+        if(send==null) send=SendButton(box,add);
         if (send == null || Identity(Editor(add)) != id || Value(edit) != draft) return;
         string action = send.Current.Name;
         if (action != "보내기" && action != "현재 작업 조정" && action != "메시지 보내기") return;
         // Windows can deliver the same physical press via SMTC and WM_HOTKEY.
-        if(queued && (!Uninterrupted() || clock.ElapsedMilliseconds>=sendWhenReady)) { sendWhenReady=0; return; }
         nextSend=clock.ElapsedMilliseconds+380;
-        sendWhenReady=0;
-        if (Click(h,PlayPause,send,action)) {
+        if (Click(h,PlayPause,send,action,queued ? edit : null)) {
             pendingKey=0;
             ResetDraft();
-        }
+        } else if(queued) nextSend=0;
     }
     void EndVoice(IntPtr h, int key, AutomationElement button) {
         if (!Click(h,key,button,"음성 입력 중지")) return;
         if (recording && sourceEditor != null) undoUntil=clock.ElapsedMilliseconds+12000;
-        if(undoUntil==0) sendWhenReady=0;
+        allowQuickClear=undoUntil!=0;
+        if(undoUntil==0) DropQueue();
         restoreUntil=clock.ElapsedMilliseconds+3000;
-        cachedStop=null; preloadAfter=syncCallAfter=0;
+        cachedStop=cachedCancel=null; preloadAfter=syncCallAfter=0;
         recording=false; voiceWindow=IntPtr.Zero;
         restartUntil=restoreUntil;
         stopUntil=0;
@@ -573,8 +646,12 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if(!recording || cachedStop!=null || preloadAfter==0 || clock.ElapsedMilliseconds<preloadAfter) return;
         preloadAfter=clock.ElapsedMilliseconds+550;
         try {
-            var stop=FindVoice(target);
-            if(stop!=null && stop.Current.Name=="음성 입력 중지") cachedStop=stop;
+            var root=AutomationElement.FromHandle(target);
+            var stop=One(root,"음성 입력 중지",null);
+            if(stop!=null) {
+                cachedCancel=One(root,"받아쓰기 취소",null);
+                if(cachedCancel!=null) cachedStop=stop;
+            }
         } catch(Exception) { cachedStop=null; }
     }
     void FinishWhenReady() {
@@ -632,7 +709,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         var root=AutomationElement.FromHandle(h);
         var stop=One(root,"음성 입력 중지",null);
         if(stop==null || One(root,"받아쓰기 취소",stop)==null) return;
-        sendWhenReady=earlyCenter=0;
+        DropQueue();
         if(key==NextTrack) EndVoice(h,ToggleKey,stop);
         else CancelRecording(h,root);
         if(voiceWindow==IntPtr.Zero) volumeAfter=clock.ElapsedMilliseconds+300;
@@ -650,14 +727,14 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 if (voiceWindow==h && clock.ElapsedMilliseconds-lastPress>=300) ReconcileComposer(h);
                 if(recording && online) { ReadKeys(true); DispatchKey(); }
                 if((undoUntil!=0 && transcript==null) || (stopUntil!=0 && recording)) {
-                    if(sendWhenReady==0 && sourceEditor!=null && pendingKey==0 && LastActivity(out inputAtPress))
-                        sendWhenReady=clock.ElapsedMilliseconds+8000;
+                    if(actionUntil==0 && sourceEditor!=null && pendingKey==0 && WatchInput(true))
+                        actionUntil=clock.ElapsedMilliseconds+8000;
                     return;
                 }
                 if(recording) {
                     // AVRCP can overtake the hands-free volume notification.
-                    if(online && sourceEditor!=null && LastActivity(out inputAtPress))
-                        earlyCenter=clock.ElapsedMilliseconds+320;
+                    if(online && sourceEditor!=null && WatchInput(true))
+                        earlyCenter=clock.ElapsedMilliseconds+750;
                     return;
                 }
                 HandleCenter(h,AutomationElement.FromHandle(h),false);
@@ -667,20 +744,26 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             if (key == F8 && clock.ElapsedMilliseconds-lastPress < 350) return;
             bool reordered=key==ToggleKey && recording && earlyCenter>clock.ElapsedMilliseconds && Uninterrupted();
             earlyCenter=0;
-            sendWhenReady=reordered ? clock.ElapsedMilliseconds+8000 : 0;
-            if(recording && cachedStop!=null && voiceWindow==h) {
+            if(reordered) actionUntil=clock.ElapsedMilliseconds+8000;
+            else DropQueue();
+            if(key!=DeleteKey && recording && cachedStop!=null && voiceWindow==h) {
                 try {
-                    if(key!=DeleteKey) {
-                        EndVoice(h,key,cachedStop);
-                        if(!recording) return;
-                    }
+                    EndVoice(h,key,cachedStop);
+                    if(!recording) return;
                 } catch(ElementNotAvailableException) { }
                 cachedStop=null;
             }
             var root=AutomationElement.FromHandle(h);
             if (key==DeleteKey) {
                 if(voiceWindow==h) CancelRecording(h,root);
-                else if(!recording && voiceWindow==IntPtr.Zero) ClearComposer(h,root);
+                else if(!recording && voiceWindow==IntPtr.Zero) {
+                    if(undoUntil!=0 && transcript==null) {
+                        if(sourceEditor==null || !WatchInput(true)) return;
+                        clearWhenReady=true;
+                        actionUntil=clock.ElapsedMilliseconds+8000;
+                        TrackResult();
+                    } else ClearComposer(h,root,false);
+                }
                 return;
             }
             var anchor=One(root,"파일 등 추가",null);
@@ -726,6 +809,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         }
     }
     protected override void WndProc(ref Message m) {
+        if(m.Msg==0x00ff && watchingInput && !interrupted && InterruptsWait(m.LParam))
+            interrupted=true;
         if (m.Msg == 0x8011) {
             if(!closing) ui.Post(_ => { if(!closing) Refresh(null,EventArgs.Empty); },null);
             return;
@@ -742,23 +827,29 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     long checkOwnerAfter;
     async void WatchTransport() {
         try {
-            sessions=await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            var manager=await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            if(closing) return;
+            sessions=manager;
+            sessions.CurrentSessionChanged+=TransportChanged;
         } catch(Exception) { } // Foreground activation still works without session access.
+    }
+    void TransportChanged(Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager manager,
+                          Windows.Media.Control.CurrentSessionChangedEventArgs args) {
+        if(!closing) ui.Post(_ => { if(!closing && media) KeepTransport(); },null);
     }
     async void KeepTransport() {
         // Another player can take the media button after the window was activated.
         if(!media || sessions==null || clock.ElapsedMilliseconds<checkOwnerAfter) return;
-        checkOwnerAfter=clock.ElapsedMilliseconds+300;
+        checkOwnerAfter=clock.ElapsedMilliseconds+120;
         try {
             var current=sessions.GetCurrentSession();
             if(current!=null && string.Equals(current.SourceAppUserModelId,ownSession,StringComparison.OrdinalIgnoreCase)) return;
             if(!Current(target,PlayPause)) return;
             var controls=player.SystemMediaTransportControls;
             // Windows coalesces back-to-back state changes. Publish them separately.
-            checkOwnerAfter=clock.ElapsedMilliseconds+650;
-            controls.IsEnabled=false;
-            controls.PlaybackStatus=MediaPlaybackStatus.Closed;
-            await System.Threading.Tasks.Task.Delay(110);
+            checkOwnerAfter=clock.ElapsedMilliseconds+400;
+            controls.PlaybackStatus=MediaPlaybackStatus.Paused;
+            await System.Threading.Tasks.Task.Delay(45);
             if(!closing && media) {
                 controls.IsEnabled=true;
                 controls.PlaybackStatus=MediaPlaybackStatus.Playing;
@@ -766,6 +857,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         } catch(Exception) { checkOwnerAfter=clock.ElapsedMilliseconds+3000; }
     }
     void Refresh(object sender, EventArgs args) {
+        if((earlyCenter!=0 && clock.ElapsedMilliseconds>=earlyCenter) ||
+           (actionUntil!=0 && clock.ElapsedMilliseconds>=actionUntil) || interrupted) DropQueue();
         bool connected=UpdateDevice();
         ReadKeys(connected);
         IntPtr h = GetForegroundWindow();
@@ -844,6 +937,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     }
     public void Dispose() {
         closing = true;
+        DropQueue();
+        if(sessions!=null) sessions.CurrentSessionChanged-=TransportChanged;
         timer.Dispose();
         SetTrackKeys(false);
         stereo.Dispose(); handsFree.Dispose();

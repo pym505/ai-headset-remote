@@ -52,6 +52,9 @@ static class Tests {
               !HeadsetControl.MergedRestart(.4f,.6f,.533f,.463f,.063f) &&
               !HeadsetControl.MergedRestart(.4f,.533f,.533f,.463f,0f),
               "only infer a measured plus combined with volume restoration");
+        Check(HeadsetControl.BlockTab(false,true,1) && HeadsetControl.BlockTab(true,false,0) &&
+              !HeadsetControl.BlockTab(false,true,0) && !HeadsetControl.BlockTab(false,false,12000),
+              "never accept suggestions during conversion or from a queued send");
         var p=HeadsetProfile.Load(args[0]);
         Check(p.Name=="Y3" && p.KeepAlive && p.Recenter && p.SyncCall,"explicit Y3 default");
         Check(!p.AllowSend && !p.AllowClear && p.AcceptSuggestion && !p.AutoStart,"destructive actions opt in");

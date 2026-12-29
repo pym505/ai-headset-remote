@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <headsets active="Y3">
   <headset name="Y3" capture="Y3 Hands-Free" stereo="Y3" handsFree="Y3 Hands-Free"
-           input="endpoint" minStep="0.052" maxStep="0.081" recenter="true" keepAlive="true" />
+           input="endpoint" minStep="0.052" maxStep="0.081" recenter="true" syncCall="true" keepAlive="true" />
   <!-- Copy to headsets.local.xml, replace the example names and set active. -->
   <headset name="Example BT" capture="Example BT Hands-Free" stereo="Example BT"
            handsFree="Example BT Hands-Free" input="endpoint" minStep="0.04" maxStep="0.06" />

@@ -10,7 +10,9 @@ static class Tests {
     }
     static void Main(string[] args) {
         var p=HeadsetProfile.Load(args[0]);
-        Check(p.Name=="Y3" && p.KeepAlive && p.Recenter,"explicit Y3 default");
+        Check(p.Name=="Y3" && p.KeepAlive && p.Recenter && p.SyncCall,"explicit Y3 default");
+        Check(HeadsetProfile.CallBaseline(1f)<0.8f && HeadsetProfile.CallBaseline(0.6f)<0.6f &&
+              HeadsetProfile.CallBaseline(0f)>0.2f,"call baseline leaves volume headroom");
         Check(p.Direction(8f/127,false)==1 && p.Direction(-1f/15,true)==-1,"standard taps");
         Check(p.Direction(0.1259831f,true)==1 && p.Direction(0.1259831f,false)==0,"coalesced stop only");
         Check(p.Direction(-0.1259831f,true)==0 && p.Direction(.3f,true)==0,"ignore jumps");
@@ -28,7 +30,7 @@ static class Tests {
             doc.DocumentElement.SetAttribute("active","Example USB");
             doc.Save(file);
             var usb=HeadsetProfile.Load(file);
-            Check(!usb.KeepAlive && !usb.Recenter && usb.HandsFree=="" && usb.Direction(.02f,false)==1 && usb.Direction(.066f,false)==0,"single endpoint profile");
+            Check(!usb.KeepAlive && !usb.Recenter && !usb.SyncCall && usb.HandsFree=="" && usb.Direction(.02f,false)==1 && usb.Direction(.066f,false)==0,"single endpoint profile");
             doc.DocumentElement.SetAttribute("active","missing");
             doc.Save(file);
             try { HeadsetProfile.Load(file); throw new Exception("unexpected default"); }

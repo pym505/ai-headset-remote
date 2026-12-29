@@ -7,7 +7,7 @@ using Microsoft.Win32;
 
 sealed class HeadsetProfile {
     public string Name, Capture, Stereo, HandsFree;
-    public bool KeepAlive, Recenter;
+    public bool KeepAlive, Recenter, SyncCall;
     public float MinStep, MaxStep;
     public static HeadsetProfile Load(string path) {
         var doc=new XmlDocument { XmlResolver=null };
@@ -21,7 +21,7 @@ sealed class HeadsetProfile {
             var p=new HeadsetProfile {
                 Name=e.GetAttribute("name").Trim(), Capture=e.GetAttribute("capture").Trim(),
                 Stereo=e.GetAttribute("stereo").Trim(), HandsFree=e.GetAttribute("handsFree").Trim(),
-                KeepAlive=Flag(e,"keepAlive"), Recenter=Flag(e,"recenter"),
+                KeepAlive=Flag(e,"keepAlive"), Recenter=Flag(e,"recenter"), SyncCall=Flag(e,"syncCall"),
                 MinStep=Step(e,"minStep",0.052f), MaxStep=Step(e,"maxStep",0.081f)
             };
             if(p.Name=="" || p.Name.Length>30 || !names.Add(p.Name) || p.Capture=="" ||
@@ -42,6 +42,10 @@ sealed class HeadsetProfile {
     }
     static bool Equal(string a,string b) {
         return String.Equals(a,b,StringComparison.OrdinalIgnoreCase);
+    }
+    // Use absolute HFP steps. Leave room on both sides and avoid a no-op write.
+    internal static float CallBaseline(float current) {
+        return current>0.50f ? 6/15f : 8/15f;
     }
     public int Direction(float delta, bool stopping) {
         float magnitude=Math.Abs(delta);

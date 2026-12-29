@@ -287,7 +287,19 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     IntPtr voiceWindow;
     volatile bool online;
     float stereoBeforeMic=-1;
-    long restoreUntil, restartUntil;
+    long restoreUntil, restartUntil, syncCallAfter;
+    void SyncCallLevel() {
+        // The hands-free endpoint can remember a different level from the headset.
+        // Wait for the stereo mirror; write once, never to the PC's default speakers.
+        if(syncCallAfter==0 || clock.ElapsedMilliseconds<syncCallAfter) return;
+        if (clock.ElapsedMilliseconds>syncCallAfter+3000 || !recording || voiceWindow==IntPtr.Zero) {
+            syncCallAfter=0;
+            return;
+        }
+        if(Math.Abs(stereo.Last-handsFree.Last)>=0.003f) return;
+        syncCallAfter=0;
+        handsFree.Recenter(HeadsetProfile.CallBaseline(handsFree.Last));
+    }
     void ReadKeys(bool connected) {
         if (connected!=online) {
             online=connected;
@@ -313,6 +325,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             if (callKey!=0) key=callKey;
             else if (profile.HandsFree!="" && Math.Abs(stereo.Last-handsFree.Last)<0.003f) key=0;
         }
+        if(key==0 && callKey==0 && pendingKey==0 && recording) SyncCallLevel();
         if (profile.Recenter && key==0 && callKey==0 && voiceWindow==IntPtr.Zero && pendingKey==0 &&
                 clock.ElapsedMilliseconds>volumeAfter+1250) {
             // Leave room for the next tap. Never touch the default PC speaker.
@@ -383,6 +396,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         recording = false;
         undoUntil = stopUntil = sendWhenReady = preloadAfter = earlyCenter = 0;
         cachedStop = cachedAdd = null;
+        syncCallAfter=0;
         editorId = initialText = transcript = null;
         sourceEditor = null;
     }
@@ -544,7 +558,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if (recording && sourceEditor != null) undoUntil=clock.ElapsedMilliseconds+12000;
         if(undoUntil==0) sendWhenReady=0;
         restoreUntil=clock.ElapsedMilliseconds+3000;
-        cachedStop=null; preloadAfter=0;
+        cachedStop=null; preloadAfter=syncCallAfter=0;
         recording=false; voiceWindow=IntPtr.Zero;
         restartUntil=restoreUntil;
         stopUntil=0;
@@ -568,12 +582,24 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             else if (stop != null) ResetDraft();
         } catch (Exception) { stopUntil=0; }
     }
+    // A click on Codex's own stop/cancel button bypasses EndVoice.
+    void ReconcileComposer(IntPtr h) {
+        if(!recording && voiceWindow!=h) return;
+        var add=One(AutomationElement.FromHandle(h),"파일 등 추가",null);
+        if(add==null) return;
+        var box=TreeWalker.ControlViewWalker.GetParent(add);
+        if(box==null || One(box,"음성 입력",add)==null) return;
+        ResetDraft();
+        voiceWindow=IntPtr.Zero;
+        cachedAdd=add;
+    }
     void Press(int key) {
         IntPtr h = GetForegroundWindow();
         if (!Current(h,key)) return;
         try {
             if (key == PlayPause) {
                 if(clock.ElapsedMilliseconds<nextSend) return;
+                if (voiceWindow==h && clock.ElapsedMilliseconds-lastPress>=300) ReconcileComposer(h);
                 if(recording && online) { ReadKeys(true); DispatchKey(); }
                 if((undoUntil!=0 && transcript==null) || (stopUntil!=0 && recording)) {
                     if(sendWhenReady==0 && sourceEditor!=null && pendingKey==0 && LastActivity(out inputAtPress))
@@ -637,7 +663,10 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             restoreUntil=restartUntil=0;
             recording=Click(h,key,button,"음성 입력");
             voiceWindow=recording?h:IntPtr.Zero;
-            if(recording) preloadAfter=clock.ElapsedMilliseconds+450;
+            if(recording) {
+                preloadAfter=clock.ElapsedMilliseconds+450;
+                if(profile.SyncCall && profile.HandsFree!="") syncCallAfter=clock.ElapsedMilliseconds+320;
+            }
             lastPress=clock.ElapsedMilliseconds;
         } catch (Exception) {
             ResetDraft();

@@ -339,11 +339,14 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             volumeAfter=clock.ElapsedMilliseconds+300;
             return;
         }
-        if(key==DeleteKey && voiceWindow==IntPtr.Zero && undoUntil==0) return;
         volumeAfter=clock.ElapsedMilliseconds+300;
         IntPtr h=GetForegroundWindow();
+        // Never defer clearing text across a window switch or bring a draft forward to erase it.
+        if(key==DeleteKey && voiceWindow==IntPtr.Zero) {
+            if(h==target && media) Press(DeleteKey);
+            return;
+        }
         if (!IsApp(h)) {
-            if(key==DeleteKey && voiceWindow==IntPtr.Zero) return;
             h=IntPtr.Zero;
             foreach (var p in Process.GetProcessesByName("ChatGPT")) using(p) {
                 var candidate=p.MainWindowHandle;
@@ -369,6 +372,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             icon.ShowBalloonTip(1800,profile.Name,"ChatGPT 창을 열고 다시 눌러주세요.",ToolTipIcon.Info);
         } else if(target==pendingWindow && Current(target,pendingKey)) {
             int key=pendingKey; pendingKey=0;
+            // A queued minus was a cancellation, never a request to erase a later draft.
+            if(key==DeleteKey && voiceWindow!=target) return;
             Press(key);
         }
     }
@@ -480,39 +485,37 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             TryQueuedSend();
         } catch (Exception) { ResetDraft(); }
     }
-    // Only undo a single insertion in the exact draft we just dictated into.
+    // Only send a queued result when it is an insertion into the original draft.
     static bool IsInsertion(string before,string after) {
         if (before==null || after==null || after.Length<=before.Length) return false;
         int pos=0;
         while(pos<before.Length && before[pos]==after[pos]) pos++;
         return after.EndsWith(before.Substring(pos),StringComparison.Ordinal);
     }
-    void DeleteVoice(IntPtr h,AutomationElement root) {
-        if (voiceWindow==h) {
-            var stop=One(root,"음성 입력 중지",null);
-            var cancel=stop==null ? One(root,"받아쓰기 시작 중, 클릭하여 취소",null)
-                                   : One(root,"받아쓰기 취소",stop);
-            string action=stop==null ? "받아쓰기 시작 중, 클릭하여 취소" : "받아쓰기 취소";
-            if(cancel!=null && Click(h,DeleteKey,cancel,action)) {
-                restoreUntil=clock.ElapsedMilliseconds+3000;
-                voiceWindow=IntPtr.Zero;
-                restartUntil=restoreUntil;
-                ResetDraft();
-            }
-            if(cancel==null && One(root,"파일 등 추가",null)!=null) voiceWindow=IntPtr.Zero;
-            return;
+    void CancelRecording(IntPtr h,AutomationElement root) {
+        if(voiceWindow!=h) return;
+        var stop=One(root,"음성 입력 중지",null);
+        var cancel=stop==null ? One(root,"받아쓰기 시작 중, 클릭하여 취소",null)
+                               : One(root,"받아쓰기 취소",stop);
+        string action=stop==null ? "받아쓰기 시작 중, 클릭하여 취소" : "받아쓰기 취소";
+        if(cancel!=null && Click(h,DeleteKey,cancel,action)) {
+            restoreUntil=clock.ElapsedMilliseconds+3000;
+            voiceWindow=IntPtr.Zero;
+            restartUntil=restoreUntil;
+            ResetDraft();
         }
-        TrackResult();
-        if(recording || transcript==null || undoUntil<=clock.ElapsedMilliseconds ||
-            !IsInsertion(initialText,transcript)) return;
+        if(cancel==null && One(root,"파일 등 추가",null)!=null) voiceWindow=IntPtr.Zero;
+    }
+    void ClearComposer(IntPtr h,AutomationElement root) {
         var add=One(root,"파일 등 추가",null);
         var edit=Editor(add);
-        if(edit==null || Identity(edit)!=editorId || Value(edit)!=transcript) return;
+        if(edit==null || test || verify) return;
         var value=(ValuePattern)edit.GetCurrentPattern(ValuePattern.Pattern);
-        if(value.Current.IsReadOnly || !Current(h,DeleteKey) || Value(edit)!=transcript) return;
-        string original=initialText;
+        string id=Identity(edit), draft=Value(edit);
+        if(value.Current.IsReadOnly || draft.Length==0) return;
+        if(!profile.Exclusive() || Identity(Editor(add))!=id || Value(edit)!=draft || !Current(h,DeleteKey)) return;
         ResetDraft();
-        if(!test) value.SetValue(original);
+        value.SetValue("");
     }
     long nextSend;
     void HandleCenter(IntPtr h, AutomationElement root, bool queued) {
@@ -631,7 +634,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if(stop==null || One(root,"받아쓰기 취소",stop)==null) return;
         sendWhenReady=earlyCenter=0;
         if(key==NextTrack) EndVoice(h,ToggleKey,stop);
-        else DeleteVoice(h,root);
+        else CancelRecording(h,root);
         if(voiceWindow==IntPtr.Zero) volumeAfter=clock.ElapsedMilliseconds+300;
     }
     void Press(int key) {
@@ -675,7 +678,11 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 cachedStop=null;
             }
             var root=AutomationElement.FromHandle(h);
-            if (key==DeleteKey) { DeleteVoice(h,root); return; }
+            if (key==DeleteKey) {
+                if(voiceWindow==h) CancelRecording(h,root);
+                else if(!recording && voiceWindow==IntPtr.Zero) ClearComposer(h,root);
+                return;
+            }
             var anchor=One(root,"파일 등 추가",null);
             AutomationElement button=null;
             if (anchor!=null) {
@@ -703,7 +710,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             try {
                 var edit=Editor(anchor);
                 if (edit != null) { editorId=Identity(edit); initialText=Value(edit); sourceEditor=edit; }
-            } catch (Exception) { ResetDraft(); } // A missing editor disables undo only.
+            } catch (Exception) { ResetDraft(); } // A missing editor disables queued sending.
             stereoBeforeMic=stereo==null ? -1 : stereo.Last;
             restoreUntil=restartUntil=0;
             recording=Click(h,key,button,"음성 입력");

@@ -10,8 +10,8 @@ using Windows.Media;
 using Windows.Media.Playback;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyTitle("Codex Headset Control")]
-[assembly: System.Reflection.AssemblyProduct("Codex Headset Control")]
+[assembly: System.Reflection.AssemblyTitle("AI Headset Remote")]
+[assembly: System.Reflection.AssemblyProduct("AI Headset Remote")]
 [assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
 [assembly: System.Reflection.AssemblyInformationalVersion("0.1.0-beta")]
 
@@ -979,7 +979,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         controls.IsNextEnabled = controls.IsPreviousEnabled = false;
         controls.IsPlayEnabled = controls.IsPauseEnabled = profile.CenterAction!="off";
         controls.DisplayUpdater.Type = MediaPlaybackType.Music;
-        controls.DisplayUpdater.MusicProperties.Title = profile.Name+" · Codex 음성 입력";
+        controls.DisplayUpdater.MusicProperties.Title = profile.Name+" · AI Headset Remote";
         controls.DisplayUpdater.Update();
         controls.ButtonPressed += (s,e) => {
             if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" SMTC "+e.Button);
@@ -996,7 +996,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         keep.Click += (s,e) => { maintain = !maintain; keep.Checked = maintain; };
         var settings=new MenuItem("Settings...", (s,e) => {
             if(recording || voiceWindow!=IntPtr.Zero || actionUntil!=0) {
-                icon.ShowBalloonTip(2500,"Headset Control","Finish dictation first.",ToolTipIcon.Info);
+                icon.ShowBalloonTip(2500,"AI Headset Remote","Finish dictation first.",ToolTipIcon.Info);
                 return;
             }
             showSettings=true;
@@ -1044,7 +1044,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                     return true;
                 } catch(Exception ex) {
                     MessageBox.Show("Could not save settings. Extract to a writable folder and check startup permissions.\n"+ex.Message,
-                        "Codex Headset Control",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                        "AI Headset Remote",MessageBoxButtons.OK,MessageBoxIcon.Warning);
                 }
             }
         }
@@ -1061,8 +1061,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             bool settings=args.Length==1 && args[0]=="--settings";
             if(!first) {
                 if(ShowDuplicateNotice(args)) MessageBox.Show(
-                    "Codex Headset Control is already running.\n\nOpen Settings from its system tray icon. To use this copy, quit the running version first (including Y3Voice), then open this file again.",
-                    "Codex Headset Control",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                    "AI Headset Remote is already running.\n\nOpen Settings from its system tray icon. To use this copy, quit the running version first (including Y3Voice), then open this file again.",
+                    "AI Headset Remote",MessageBoxButtons.OK,MessageBoxIcon.Information);
                 return;
             }
             verify = args.Length == 1 && args[0] == "--verify";
@@ -1073,7 +1073,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 if(System.IO.File.Exists(local)) profile=HeadsetProfile.Load(local);
                 else if(dry) profile=HeadsetProfile.Load(System.IO.Path.Combine(folder,"headsets.xml"));
             } catch(Exception) {
-                MessageBox.Show("Invalid local settings. Select your headset again.","Codex Headset Control");
+                MessageBox.Show("Invalid local settings. Select your headset again.","AI Headset Remote");
             }
             for(;;) {
                 if((settings || profile==null) && !Configure(local)) return;

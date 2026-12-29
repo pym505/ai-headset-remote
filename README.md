@@ -1,12 +1,12 @@
-# Codex Headset Control
+# AI Headset Remote
 
 **Press + to dictate. Press + again to put the text in Codex.** Review the draft before you send it, or give a headset button permission to send.
 
-[English](README.md) · [한국어](README.ko.md) · [日本語](README.ja.md)　|　[Releases](https://github.com/pym505/codex-headset-control/releases) · [Privacy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+[English](README.md) · [한국어](README.ko.md) · [日本語](README.ja.md)　|　[Releases](https://github.com/pym505/ai-headset-remote/releases) · [Privacy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 **v0.1.0 beta** · Windows x64 · .NET Framework 4.8 · MIT
 
-An independent utility for the Windows Codex desktop app. **Codex must use the Korean interface.** Setup is in English. Dictation runs in Codex, so the utility needs no separate API key.
+This independent beta supports **only the Codex desktop app for Windows with the Korean interface**. Setup is in English. Dictation runs in Codex, so the utility needs no separate API key.
 
 ![Simulated headset controls and the corresponding Codex draft](docs/demo.gif)
 
@@ -25,10 +25,10 @@ An independent utility for the Windows Codex desktop app. **Codex must use the K
 
 ### Download and verify
 
-Download both files from the same [release](https://github.com/pym505/codex-headset-control/releases) into one folder. Keep the original filenames. If the beta files are unavailable, [build from source](CONTRIBUTING.md).
+Download both files from the same [release](https://github.com/pym505/ai-headset-remote/releases) into one folder. Keep the original filenames. If the beta files are unavailable, [build from source](CONTRIBUTING.md).
 
-- `Codex-Headset-Control-v0.1.0-win-x64.zip`
-- `Codex-Headset-Control-v0.1.0-win-x64.zip.sha256`
+- `AI-Headset-Remote-v0.1.0-win-x64.zip`
+- `AI-Headset-Remote-v0.1.0-win-x64.zip.sha256`
 
 **The EXE is unsigned.** A checksum confirms the ZIP matches the published file. It cannot verify who published it. Do not bypass Windows security warnings.
 
@@ -36,7 +36,7 @@ Open the download folder in File Explorer. Type `powershell` in the address bar,
 
 ```powershell
 & {
-    $zip = 'Codex-Headset-Control-v0.1.0-win-x64.zip'
+    $zip = 'AI-Headset-Remote-v0.1.0-win-x64.zip'
     $expected = (Get-Content -LiteralPath ($zip + '.sha256') -Raw -ErrorAction Stop).Trim()
     $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
     if ($expected -ne "$actual  $zip") { throw 'SHA-256 mismatch' }
@@ -48,7 +48,7 @@ Continue only if you see **SHA-256 OK**. On any error, stop and download both fi
 
 If you are replacing a beta with **Start with Codex** enabled, turn it off in the old copy and save before quitting. Re-enable it in the new copy after setup. A separate legacy Y3 startup task is never overwritten.
 
-Finish any active dictation. Only one copy runs at a time. If an older or current copy is running, right-click its icon near the Windows clock (check **^** for hidden icons) and select **Quit** or **Y3 음성 입력 종료** on the older version. Connect the headset, then launch `CodexHeadsetControl.exe` from the extracted folder. No installer or reboot is required.
+Finish any active dictation. Only one copy runs at a time. If an older or current copy is running, right-click its icon near the Windows clock (check **^** for hidden icons) and select **Quit** or **Y3 음성 입력 종료** on the older version. Connect the headset, then launch `AIHeadsetRemote.exe` from the extracted folder. No installer or reboot is required.
 
 ### Set up your headset
 
@@ -74,7 +74,7 @@ Finish any active dictation. Only one copy runs at a time. If an older or curren
 
 </details>
 
-**To change settings later**, finish dictation and right-click the tray icon → **Settings...**. If no window appears when you double-click the EXE, check the tray for a running copy. Alternatively, quit the utility, open PowerShell from the folder containing the EXE as above and run `.\CodexHeadsetControl.exe --settings`. Opening PowerShell in that folder also works when the path contains spaces.
+**To change settings later**, finish dictation and right-click the tray icon → **Settings...**. If no window appears when you double-click the EXE, check the tray for a running copy. Alternatively, quit the utility, open PowerShell from the folder containing the EXE as above and run `.\AIHeadsetRemote.exe --settings`. Opening PowerShell in that folder also works when the path contains spaces.
 
 On **2 Buttons**, map each button to **Toggle dictation**, **Cancel / Clear**, **Suggest / Send** or **Off**.
 

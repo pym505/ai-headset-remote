@@ -1,12 +1,12 @@
-# Codex Headset Control
+# AI Headset Remote
 
 **＋を押して話し、もう一度押すと Codex の入力欄に文章が入ります。** 内容を確認して手動で送信することも、設定でヘッドセットからの送信を許可することもできます。
 
-[English](README.md) · [한국어](README.ko.md) · [日本語](README.ja.md)　|　[ダウンロード](https://github.com/pym505/codex-headset-control/releases) · [プライバシー](SECURITY.md) · [開発への参加](CONTRIBUTING.md)
+[English](README.md) · [한국어](README.ko.md) · [日本語](README.ja.md)　|　[ダウンロード](https://github.com/pym505/ai-headset-remote/releases) · [プライバシー](SECURITY.md) · [開発への参加](CONTRIBUTING.md)
 
 **v0.1.0 ベータ版** · Windows x64 · .NET Framework 4.8 · MIT
 
-**Windows 版 Codex デスクトップアプリの表示言語を韓国語に設定してください。** 設定画面は英語です。音声入力には Codex の機能を使うため、別途 API キーを用意する必要はありません。
+現在のベータ版は、**表示言語を韓国語に設定した Windows 版 Codex デスクトップアプリのみ**に対応しています。 設定画面は英語です。音声入力には Codex の機能を使うため、別途 API キーを用意する必要はありません。
 
 ![ヘッドセットの操作に応じて Codex の下書きが変わるシミュレーション](docs/demo.gif)
 
@@ -25,10 +25,10 @@
 
 ### ダウンロードとファイルの確認
 
-同じ[リリース](https://github.com/pym505/codex-headset-control/releases)から次の2ファイルを取得し、名前を変えずに同じフォルダーに保存します。配布ファイルがまだない場合は[ビルド手順](CONTRIBUTING.md)をご覧ください。
+同じ[リリース](https://github.com/pym505/ai-headset-remote/releases)から次の2ファイルを取得し、名前を変えずに同じフォルダーに保存します。配布ファイルがまだない場合は[ビルド手順](CONTRIBUTING.md)をご覧ください。
 
-- `Codex-Headset-Control-v0.1.0-win-x64.zip`
-- `Codex-Headset-Control-v0.1.0-win-x64.zip.sha256`
+- `AI-Headset-Remote-v0.1.0-win-x64.zip`
+- `AI-Headset-Remote-v0.1.0-win-x64.zip.sha256`
 
 **このバージョンの EXE にはデジタル署名がありません。** チェックサムで ZIP が配布ファイルと一致するかを確認できますが、発行元の身元までは確認できません。Windows のセキュリティ警告を回避しないでください。
 
@@ -36,7 +36,7 @@
 
 ```powershell
 & {
-    $zip = 'Codex-Headset-Control-v0.1.0-win-x64.zip'
+    $zip = 'AI-Headset-Remote-v0.1.0-win-x64.zip'
     $expected = (Get-Content -LiteralPath ($zip + '.sha256') -Raw -ErrorAction Stop).Trim()
     $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
     if ($expected -ne "$actual  $zip") { throw 'SHA-256 mismatch' }
@@ -48,7 +48,7 @@
 
 旧ベータで **Start with Codex** が有効な場合は、終了する前に設定をオフにして保存してください。新しいバージョンの設定後に再度オンにできます。別途登録された旧 Y3 のタスクは上書きされません。
 
-音声入力中の場合は先に終了してください。同時に起動できるのは1つだけです。現行版または旧版が起動している場合は、Windows の時計の横にあるトレイアイコンを右クリックして **Quit** または旧版の **Y3 음성 입력 종료** を選びます。アイコンが見当たらない場合は **^** を押して確認します。ヘッドセットを接続し、展開先の `CodexHeadsetControl.exe` を実行します。インストーラーや再起動は不要です。
+音声入力中の場合は先に終了してください。同時に起動できるのは1つだけです。現行版または旧版が起動している場合は、Windows の時計の横にあるトレイアイコンを右クリックして **Quit** または旧版の **Y3 음성 입력 종료** を選びます。アイコンが見当たらない場合は **^** を押して確認します。ヘッドセットを接続し、展開先の `AIHeadsetRemote.exe` を実行します。インストーラーや再起動は不要です。
 
 ### ヘッドセットの設定
 
@@ -74,7 +74,7 @@
 
 </details>
 
-**再設定するには** 音声入力を終了し、トレイアイコンを右クリックして **Settings...** を選びます。EXE をダブルクリックしても画面が開かない場合はトレイで起動済みか確認してください。終了後に EXE のあるフォルダーから上記と同じ手順で PowerShell を開き、`.\CodexHeadsetControl.exe --settings` を実行する方法もあります。フォルダーのパスに空白があっても同じコマンドが使えます。
+**再設定するには** 音声入力を終了し、トレイアイコンを右クリックして **Settings...** を選びます。EXE をダブルクリックしても画面が開かない場合はトレイで起動済みか確認してください。終了後に EXE のあるフォルダーから上記と同じ手順で PowerShell を開き、`.\AIHeadsetRemote.exe --settings` を実行する方法もあります。フォルダーのパスに空白があっても同じコマンドが使えます。
 
 **2 Buttons** では各ボタンに **Toggle dictation**（音声入力）、**Cancel / Clear**（キャンセル・消去）、**Suggest / Send**（候補の確定・送信）、**Off**（無効）を割り当てられます。
 

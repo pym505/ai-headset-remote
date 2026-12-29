@@ -25,7 +25,7 @@ $out=Join-Path $PSScriptRoot bin
 [void][IO.Directory]::CreateDirectory($out)
 $flags=@('/nologo','/utf8output','/codepage:65001','/platform:x64')
 $files=@("$PSScriptRoot\HeadsetProfile.cs","$PSScriptRoot\HeadsetControl.cs","$PSScriptRoot\SetupForm.cs","$PSScriptRoot\Setup.cs")
-& "$fx\csc.exe" @flags /target:winexe @refs "/out:$out\CodexHeadsetControl.exe" @files
+& "$fx\csc.exe" @flags /target:winexe @refs "/out:$out\AIHeadsetRemote.exe" @files
 if($LASTEXITCODE){throw 'Build failed'}
 Copy-Item -LiteralPath "$PSScriptRoot\headsets.xml" -Destination $out -Force
 if($Test -or $Package){
@@ -34,22 +34,22 @@ if($Test -or $Package){
     & "$out\Tests.exe" "$out\headsets.xml"
     if($LASTEXITCODE){throw 'Tests failed'}
 }
-Write-Output "$out\CodexHeadsetControl.exe"
+Write-Output "$out\AIHeadsetRemote.exe"
 
 if($Package){
     # Never archive the working directory, bin directory, or local profiles.
     $dest=Join-Path $PSScriptRoot 'dist'
     [void][IO.Directory]::CreateDirectory($dest)
-    $name='Codex-Headset-Control-v0.1.0-win-x64.zip'
+    $name='AI-Headset-Remote-v0.1.0-win-x64.zip'
     $archive=Join-Path $dest $name
     Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
     $tmp=Join-Path $dest ([IO.Path]::GetRandomFileName())
     try {
         $zip=[IO.Compression.ZipFile]::Open($tmp,'Create')
         try {
-            foreach($entry in 'CodexHeadsetControl.exe','headsets.xml','LICENSE','README.md','README.ko.md','README.ja.md','SECURITY.md','CONTRIBUTING.md','docs/demo.gif',
+            foreach($entry in 'AIHeadsetRemote.exe','headsets.xml','LICENSE','README.md','README.ko.md','README.ja.md','SECURITY.md','CONTRIBUTING.md','docs/demo.gif',
                 'docs/setup-device.png','docs/setup-buttons.png','docs/setup-options.png'){
-                $from=if($entry -in 'CodexHeadsetControl.exe','headsets.xml'){$out}else{$PSScriptRoot}
+                $from=if($entry -in 'AIHeadsetRemote.exe','headsets.xml'){$out}else{$PSScriptRoot}
                 [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $from $entry),$entry)
             }
         } finally { $zip.Dispose() }

@@ -33,7 +33,7 @@ sealed class SetupForm : Form {
 
     public SetupForm(HeadsetProfile initial) {
         saved = initial;
-        Text = "Codex Headset Control";
+        Text = "AI Headset Remote";
         Font = new Font("Segoe UI", 10f);
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
@@ -50,7 +50,7 @@ sealed class SetupForm : Form {
         container.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         container.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         container.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var title = Note("Codex Headset Control");
+        var title = Note("AI Headset Remote");
         title.Font = new Font(Font.FontFamily, 16f, FontStyle.Bold);
         title.ForeColor = Ink;
         container.Controls.Add(title, 0, 0);

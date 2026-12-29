@@ -1,6 +1,6 @@
 # Contributing
 
-The most useful first contribution is a [headset compatibility report](https://github.com/pym505/codex-headset-control/issues/new/choose). Report only the commercial model and observed behavior. For security concerns use [private reporting](SECURITY.md).
+The most useful first contribution is a [headset compatibility report](https://github.com/pym505/ai-headset-remote/issues/new/choose). Report only the commercial model and observed behavior. For security concerns use [private reporting](SECURITY.md).
 
 ## Try a headset
 
@@ -20,16 +20,20 @@ Use Windows x64, PowerShell, the .NET Framework 4.8 Developer Pack and a Windows
 
 ```powershell
 .\build.ps1 -Test
-.\bin\CodexHeadsetControl.exe
+.\bin\AIHeadsetRemote.exe
 ```
 
-The first command compiles the application and runs the automated checks. The second starts interactive setup. To reconfigure a stopped copy, run `.\bin\CodexHeadsetControl.exe --settings`. The optional command `.\build.ps1 -Devices` prints active device names and IDs. Keep that output local.
+The first command compiles the application and runs the automated checks. The second starts interactive setup. To reconfigure a stopped copy, run `.\bin\AIHeadsetRemote.exe --settings`. The optional command `.\build.ps1 -Devices` prints active device names and IDs. Keep that output local.
+
+After quitting the running copy, you can also open settings with `.\Open-AIHeadsetRemoteSettings.ps1` from the repository root. It uses the build in `bin` and does not enable automatic startup.
 
 ## Package a beta
 
 Run `.\build.ps1 -Package` from a clean source checkout. It runs tests, then writes a portable ZIP and a SHA-256 file to `dist`. Check both the source history and the archive before distribution. The packaging script includes only the executable, example profiles, documentation, license and demo. Never zip a configured installation.
 
 ## Propose a change
+
+Only Codex is supported today. To propose support for another app such as Claude or Gemini, describe how to identify its window, start and stop dictation, and distinguish a draft from a send action. Include a way to test without sending messages.
 
 - Reproduce the behavior on a clean profile and add a focused test in `Tests.cs` when possible. Use fictitious device names and IDs.
 - For button changes, check cancellation, duplicate notifications, focus changes, manual editing, disabled permissions and a missing headset. Verify the default configuration cannot submit or erase a draft.

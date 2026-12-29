@@ -1,6 +1,6 @@
 # Security and privacy
 
-This policy covers the v0.1.0 beta of Codex Headset Control. This independent Windows utility uses UI Automation to operate the Codex desktop app.
+This policy covers the v0.1.0 beta of AI Headset Remote. This independent Windows utility uses UI Automation to operate the Codex desktop app.
 
 ## Report a security problem
 

@@ -33,7 +33,7 @@ sealed class ButtonProbe : NativeWindow, IDisposable {
             var controls=player.SystemMediaTransportControls;
             controls.IsPlayEnabled=controls.IsPauseEnabled=true;
             controls.DisplayUpdater.Type=MediaPlaybackType.Music;
-            controls.DisplayUpdater.MusicProperties.Title="Headset button test";
+            controls.DisplayUpdater.MusicProperties.Title="AI Headset Remote · Button test";
             controls.DisplayUpdater.Update();
             controls.ButtonPressed+=OnButton;
             controls.IsEnabled=true;
@@ -78,7 +78,7 @@ sealed class ButtonProbe : NativeWindow, IDisposable {
 
 static class CodexStartup {
     const string TaskName="Y3Voice-On-Codex";
-    const string Description="Start Codex Headset Control for the current user when Codex opens";
+    const string Description="Start AI Headset Remote for the current user when Codex opens";
     const string Query="<QueryList><Query Id='0' Path='Microsoft-Windows-AppModel-Runtime/Admin'><Select Path='Microsoft-Windows-AppModel-Runtime/Admin'>*[System[EventID=201] and EventData[Data[@Name='ApplicationName']='OpenAI.Codex_2p2nqsd0c76g0!App' and Data[@Name='ImageName']='ChatGPT.exe']]</Select></Query></QueryList>";
     public static bool Set(bool enabled) {
         dynamic service=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service",true));

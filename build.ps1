@@ -24,7 +24,7 @@ $refs=@("/r:$fx\WPF\UIAutomationClient.dll","/r:$fx\WPF\UIAutomationTypes.dll","
 $out=Join-Path $PSScriptRoot bin
 [void][IO.Directory]::CreateDirectory($out)
 $flags=@('/nologo','/utf8output','/codepage:65001','/platform:x64')
-$files=@("$PSScriptRoot\HeadsetProfile.cs","$PSScriptRoot\HeadsetControl.cs","$PSScriptRoot\SetupForm.cs","$PSScriptRoot\Setup.cs")
+$files=@("$PSScriptRoot\HeadsetProfile.cs","$PSScriptRoot\HeadsetControl.cs","$PSScriptRoot\SetupForm.cs","$PSScriptRoot\Setup.cs","$PSScriptRoot\ButtonTiming.cs")
 & "$fx\csc.exe" @flags /target:winexe @refs "/out:$out\AIHeadsetRemote.exe" @files
 if($LASTEXITCODE){throw 'Build failed'}
 Copy-Item -LiteralPath "$PSScriptRoot\headsets.xml" -Destination $out -Force

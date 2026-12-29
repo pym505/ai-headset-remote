@@ -35,6 +35,23 @@ static class Tests {
               HeadsetControl.SubmitAction(en,"Send feedback")==null && HeadsetControl.SubmitAction(en,"send")==null &&
               HeadsetControl.SubmitAction("unrecognized","Send")==null && HeadsetControl.SubmitAction("Stop dictation","Send")==null &&
               !HeadsetControl.Dictate.Matches("Stop dictation"),"reject mixed, partial and unknown button names");
+        Check(HeadsetControl.GuardMs(175,false)<150 && HeadsetControl.GuardMs(175,false)>=80 &&
+              HeadsetControl.GuardMs(175,true)>HeadsetControl.GuardMs(175,false) &&
+              HeadsetControl.GuardMs(174,true)>=200 && HeadsetControl.GuardMs(179,false)>=300,
+              "separate guards for fast stop, restart, cancel and submission");
+        Check(HeadsetControl.PreserveSend(175,true,true,1,true) &&
+              !HeadsetControl.PreserveSend(174,true,true,1,true) &&
+              !HeadsetControl.PreserveSend(175,true,true,0,true) &&
+              !HeadsetControl.PreserveSend(175,true,true,1,false) &&
+              !HeadsetControl.PreserveSend(175,true,false,1,true) &&
+              !HeadsetControl.PreserveSend(175,false,true,1,true),
+              "only an uninterrupted, permitted recording stop preserves a pending send");
+        Check(HeadsetControl.MergedRestart(.4f,.533f,.533f,.463f,.063f) &&
+              !HeadsetControl.MergedRestart(.4f,.533f,.533f,.4f,.063f) &&
+              !HeadsetControl.MergedRestart(.4f,.533f,.533f,.337f,.063f) &&
+              !HeadsetControl.MergedRestart(.4f,.6f,.533f,.463f,.063f) &&
+              !HeadsetControl.MergedRestart(.4f,.533f,.533f,.463f,0f),
+              "only infer a measured plus combined with volume restoration");
         var p=HeadsetProfile.Load(args[0]);
         Check(p.Name=="Y3" && p.KeepAlive && p.Recenter && p.SyncCall,"explicit Y3 default");
         Check(!p.AllowSend && !p.AllowClear && p.AcceptSuggestion && !p.AutoStart,"destructive actions opt in");

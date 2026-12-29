@@ -19,6 +19,12 @@ In private, include the affected version, the simplest reproduction using a disp
 | Startup | **Start with Codex** uses the per-user Windows scheduled task `Y3Voice-On-Codex`. Its definition includes the local account and executable path. Do not publish task exports. Turn it off and save before moving the executable. |
 | Connectivity | The optional Bluetooth keepalive queries the paired device. The utility needs no separate API key or telemetry account. Codex itself may transmit audio or text for processing. |
 
+## Optional local button diagnostics
+
+To measure response time, create an empty `button-timing.local` file beside the executable and restart the utility. Remove the marker to stop logging. Delete `button-timing.log` to discard previous results. Keep both files private.
+
+The log contains UTC times, fixed event names and durations in milliseconds. Entries ending in `-in` mark a detected input. The corresponding action duration covers processing in the app and excludes Bluetooth transport and transcription. Other events identify outcomes such as duplicate suppression, volume restoration and interrupted requests. The log contains no audio, draft text, device identifiers or key values. It resets at 128 KiB and may skip entries under load.
+
 ## Safer use
 
 - Test with sending and entire-draft clearing disabled. A headset selection cannot prove the source of a Play/Pause event. A manual change to headset volume may be mistaken for a tap.

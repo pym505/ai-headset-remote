@@ -39,13 +39,13 @@ static class Tests {
               HeadsetControl.GuardMs(175,true)>HeadsetControl.GuardMs(175,false) &&
               HeadsetControl.GuardMs(174,true)>=200 && HeadsetControl.GuardMs(179,false)>=300,
               "separate guards for fast stop, restart, cancel and submission");
-        Check(HeadsetControl.PreserveSend(175,true,true,1,true) &&
-              !HeadsetControl.PreserveSend(174,true,true,1,true) &&
-              !HeadsetControl.PreserveSend(175,true,true,0,true) &&
-              !HeadsetControl.PreserveSend(175,true,true,1,false) &&
-              !HeadsetControl.PreserveSend(175,true,false,1,true) &&
-              !HeadsetControl.PreserveSend(175,false,true,1,true),
-              "only an uninterrupted, permitted recording stop preserves a pending send");
+        Check(HeadsetControl.IsInsertion("", "hello") &&
+              HeadsetControl.IsInsertion("old text","old new text") &&
+              !HeadsetControl.IsInsertion("draft","draft") &&
+              !HeadsetControl.IsInsertion("draft","draft \n") &&
+              !HeadsetControl.IsInsertion("draft","other text") &&
+              !HeadsetControl.IsInsertion(null,"other text"),
+              "queued dictation sends require a real insertion in the original draft");
         Check(!HeadsetControl.MergedRestart(0,.4f,.533f,.533f,.463f,.063f),
               "a filtered restore cannot restart dictation");
         Check(HeadsetControl.MergedRestart(174,.4f,.533f,.533f,.463f,.063f) &&

@@ -83,6 +83,7 @@ Turn off **Accept suggestions in an empty draft** if you do not want the Tab sho
 ### Before enabling send or clear
 
 - **Allow sending messages** can submit typed or edited text in the foreground Codex window via **Send** or **Send message**. During a task, it can invoke **Steer** (현재 작업 조정). **Allow clearing the whole draft** erases the entire draft, including typed text. Test with disposable text.
+- With **Allow sending messages** on, press **+ → speak → Center** to stop dictation and send once the new text appears. This sends the whole draft, including earlier text. Press **−** while waiting to cancel the send and keep the text. Use **+ → speak → +** to review before sending.
 - Just after stopping, an enabled action can wait up to 8 seconds for the transcript in the same editor. Typing, clicking, scrolling or switching windows cancels the wait. Moving the pointer alone is allowed. Wait for the draft to appear if you want to review it first.
 - If text is already visible while the editor is read-only or Send is unavailable, the utility checks for up to 0.5 seconds that the same draft is ready. It never retries an already invoked send.
 - Windows can also deliver Play/Pause from a keyboard or media panel. Adjusting the selected headset’s volume in Windows can look like a button press. Leave risky actions disabled if you share controls.

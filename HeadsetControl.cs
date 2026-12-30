@@ -13,7 +13,7 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("AI Headset Remote")]
 [assembly: System.Reflection.AssemblyProduct("AI Headset Remote")]
 [assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.1-local.4")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.1-local.5")]
 
 [ComImport,Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MM {}
 [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface EnumDevices{
@@ -474,7 +474,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             }
         }
         if(afterCall && callKey==ToggleKey) key=ToggleKey;
-        else if(afterCall && key==0 && callKey==DeleteKey &&
+        else if((afterCall || DictationSendPending) && key==0 && callKey==DeleteKey &&
                 (undoUntil!=0 || (cancelledEditor!=null && now<cancelledUntil))) key=DeleteKey;
         if(voiceWindow!=IntPtr.Zero) {
             // Entering hands-free mirrors its current level onto stereo without a tap.
@@ -536,7 +536,9 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             if(verify) Console.WriteLine("activate "+h);
             SelectApp(h);
         }
-        if(key!=ToggleKey || earlyCenter==0) DropQueue();
+        // Ignore a late volume notification from the same stop while sending.
+        if(key==ToggleKey && DictationSendPending) return;
+        DropQueue();
         pendingKey=key;
         pendingWindow=h;
         // Give dictation time to hand the composer back after a quick second recording.
@@ -558,7 +560,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     }
     string editorId, initialText, transcript;
     AutomationElement sourceEditor;
-    long undoUntil, stopUntil, cancelUntil, actionUntil, preloadAfter, earlyCenter;
+    long undoUntil, stopUntil, cancelUntil, actionUntil, preloadAfter;
     AutomationElement cachedStop, cachedCancel, cachedAdd, composerBox;
     IntPtr conversionWindow;
     long conversionUntil, nextRootProbe, stoppedAt;
@@ -601,7 +603,10 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     static bool InputPending() { return (GetQueueStatus(0x0400) >> 16)!=0; } // QS_RAWINPUT
     bool Uninterrupted() { return watchingInput && !interrupted; }
     void DropQueue() {
-        actionUntil=earlyCenter=0;
+        // Windows can report one press through both SMTC and WM_HOTKEY.
+        // A delayed duplicate must not re-arm a cancelled send.
+        if(DictationSendPending) centerAfter=Math.Max(centerAfter,clock.ElapsedMilliseconds+650);
+        actionUntil=0;
         clearWhenReady=waitingForControl=false;
         WatchInput(false);
     }
@@ -763,11 +768,12 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         } catch (Exception) { ButtonTiming.Write("error"); ResetDraft(); }
     }
     // Only send a queued result when it is an insertion into the original draft.
-    static bool IsInsertion(string before,string after) {
+    internal static bool IsInsertion(string before,string after) {
         if (before==null || after==null || after.Length<=before.Length) return false;
         int pos=0;
         while(pos<before.Length && before[pos]==after[pos]) pos++;
-        return after.EndsWith(before.Substring(pos),StringComparison.Ordinal);
+        return after.EndsWith(before.Substring(pos),StringComparison.Ordinal) &&
+               !string.IsNullOrWhiteSpace(after.Substring(pos,after.Length-before.Length));
     }
     bool RecordingButtons(AutomationElement root) {
         try {
@@ -1086,7 +1092,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         try {
             if(RecordingButtons(null)) EndVoice(target,stopKey,cachedStop);
             else if(clock.ElapsedMilliseconds-lastPress>=1000) ReconcileComposer(target);
-        } catch (Exception) { stopUntil=0; }
+        } catch (Exception) { stopUntil=0; DropQueue(); }
     }
     // A click on Codex's own stop/cancel button bypasses EndVoice.
     void ReconcileComposer(IntPtr h) {
@@ -1139,17 +1145,24 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             nextRegistered=previousRegistered=false;
         }
     }
-    internal static bool PreserveSend(int action,bool active,bool allowed,long remaining,bool uninterrupted) {
-        return action==ToggleKey && active && allowed && remaining>0 && uninterrupted;
+    bool DictationSendPending {
+        get { return actionUntil!=0 && !waitingForControl && !clearWhenReady; }
     }
-    void PrepareCommand(int action) {
-        bool reordered=PreserveSend(action,recording,profile.AllowSend,
-            earlyCenter-clock.ElapsedMilliseconds,Uninterrupted());
-        earlyCenter=0;
-        if(reordered) {
-            actionUntil=clock.ElapsedMilliseconds+8000;
-            ButtonTiming.Write("queued");
-        } else DropQueue();
+    void QueueDictationSend(IntPtr h) {
+        if(!profile.AllowSend || sourceEditor==null || editorId==null || initialText==null ||
+           pendingKey!=0 || cancelUntil!=0 || !WatchInput(true)) return;
+        long now=clock.ElapsedMilliseconds;
+        if(undoUntil!=0 && now<undoUntil) undoUntil=Math.Max(undoUntil,conversionUntil);
+        actionUntil=now+8000;
+        ButtonTiming.Write("queued");
+        if(!recording) {
+            TrackResult();
+        } else if(stopUntil==0) {
+            // Start observing user input before stopping. Only the resulting
+            // insertion in the original editor may be submitted.
+            StopRecording(h,PlayPause,null);
+            if(recording && stopUntil==0) DropQueue();
+        }
     }
     void StopRecording(IntPtr h,int key,AutomationElement root) {
         long started=clock.ElapsedMilliseconds;
@@ -1172,7 +1185,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         int action=TrackAction(key==NextTrack ? profile.PlusAction : profile.MinusAction);
         if(action==0 || voiceWindow!=h || !Current(h,PlayPause)) { ButtonTiming.Write("inactive"); return; }
         AutomationElement root=null;
-        PrepareCommand(action);
+        if(action==ToggleKey && DictationSendPending) return;
+        DropQueue();
         if(action==ToggleKey) StopRecording(h,ToggleKey,root);
         else CancelRecording(h,root);
         lastVolume=clock.ElapsedMilliseconds;
@@ -1189,6 +1203,16 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 ButtonTiming.Write("interrupted");
                 return;
             }
+            if(DictationSendPending) {
+                if(key==PlayPause || key==ToggleKey) return;
+                if(!recording && (key==DeleteKey ||
+                    (key==PreviousTrack && TrackAction(profile.MinusAction)==DeleteKey))) {
+                    DropQueue();
+                    minusAfter=Math.Max(minusAfter,clock.ElapsedMilliseconds+GuardMs(DeleteKey,false));
+                    ButtonTiming.Write("interrupted");
+                    return;
+                }
+            }
             if(key==NextTrack || key==PreviousTrack) {
                 RecordingCommand(h,key);
                 return;
@@ -1202,24 +1226,13 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                     try { if(!Usable(cachedStop,StopDictation)) ReconcileComposer(h); }
                     catch(ElementNotAvailableException) { cachedStop=null; ReconcileComposer(h); }
                 }
-                if(recording && online) { ReadKeys(true); DispatchKey(); }
-                if(!profile.AllowSend && (recording || (undoUntil!=0 && transcript==null))) return;
-                if((undoUntil!=0 && transcript==null) || (stopUntil!=0 && recording)) {
-                    if(sourceEditor!=null && pendingKey==0 && WatchInput(true)) {
-                        if(undoUntil!=0 && clock.ElapsedMilliseconds<undoUntil)
-                            undoUntil=Math.Max(undoUntil,conversionUntil);
-                        actionUntil=clock.ElapsedMilliseconds+8000;
-                        ButtonTiming.Write("queued");
-                        if(undoUntil!=0 && !recording) TrackResult();
-                    }
-                    return;
+                if(recording && online) {
+                    ReadKeys(true);
+                    DispatchKey();
+                    if(!recording && undoUntil==0) return; // A simultaneous cancel won.
                 }
-                if(recording) {
-                    // AVRCP can overtake the hands-free volume notification.
-                    if(online && sourceEditor!=null && cancelUntil==0 && WatchInput(true)) {
-                        earlyCenter=clock.ElapsedMilliseconds+750;
-                        ButtonTiming.Write("pending");
-                    }
+                if(recording || (undoUntil!=0 && transcript==null)) {
+                    if(!recording || (online && voiceWindow==h)) QueueDictationSend(h);
                     return;
                 }
                 HandleCenter(h,null,false);
@@ -1227,7 +1240,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             }
             if (key != ToggleKey && key != DeleteKey && key != F8) return;
             if (key == F8 && clock.ElapsedMilliseconds-lastPress < 350) return;
-            PrepareCommand(key);
+            DropQueue();
             AutomationElement root=null;
             if (key==DeleteKey) {
                 if(voiceWindow==h) CancelRecording(h,root);
@@ -1359,8 +1372,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         finally { refreshing=false; }
     }
     void RefreshCore() {
-        if((earlyCenter!=0 && clock.ElapsedMilliseconds>=earlyCenter) ||
-           (actionUntil!=0 && clock.ElapsedMilliseconds>=actionUntil) || interrupted) {
+        if((actionUntil!=0 && clock.ElapsedMilliseconds>=actionUntil) || interrupted) {
             ButtonTiming.Write(interrupted ? "interrupted" : "timeout");
             DropQueue();
         }
@@ -1395,7 +1407,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         PreloadStop();
         RecoverIdle();
         WarmComposer();
-        SetTrackKeys(media && voiceWindow==target && !test);
+        // Keep the hands-free Previous signal available to cancel until dispatch.
+        SetTrackKeys(media && !test && (voiceWindow==target || DictationSendPending));
         if(profile.CenterAction!="off") KeepTransport();
         if (profile.CenterAction!="off" && sessions==null && media && undoUntil!=0 && !claimedDraft) {
             // Reclaim the session once if a web player started after the window was activated.

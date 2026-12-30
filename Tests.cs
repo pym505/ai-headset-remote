@@ -71,6 +71,15 @@ static class Tests {
               !HeadsetControl.SameDraft("1","1","draft","edit") &&
               !HeadsetControl.SameDraft(null,null,"same","same") &&
               !HeadsetControl.SameDraft("1","1","",""),"never carry a delayed minus to another draft");
+        Check(HeadsetControl.OwnsRecording(42,42,42) &&
+              !HeadsetControl.OwnsRecording(0,0,0) &&
+              !HeadsetControl.OwnsRecording(42,43,42) &&
+              !HeadsetControl.OwnsRecording(42,42,43),"background stop must belong to the original window process");
+        var tab=HeadsetControl.TabPair();
+        Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(HeadsetControl.KeyInput))==(IntPtr.Size==8 ? 40 : 28) &&
+              tab.Length==2 && tab[0].type==1 && tab[1].type==1 &&
+              tab[0].data.keyboard.key==9 && tab[1].data.keyboard.key==9 &&
+              tab[0].data.keyboard.flags==0 && tab[1].data.keyboard.flags==2,"one native Tab press and release, correct INPUT layout");
         var p=HeadsetProfile.Load(args[0]);
         Check(p.Name=="Y3" && p.KeepAlive && p.Recenter && p.SyncCall,"explicit Y3 default");
         Check(!p.AllowSend && !p.AllowClear && p.AcceptSuggestion && !p.AutoStart,"destructive actions opt in");

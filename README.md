@@ -4,7 +4,7 @@
 
 [English](README.md) · [한국어](README.ko.md)　|　[Releases](https://github.com/pym505/ai-headset-remote/releases) · [Privacy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
-**v0.1.0 beta** · Windows x64 · .NET Framework 4.8 · MIT
+**v0.1.1 source** · [v0.1.0 beta download](https://github.com/pym505/ai-headset-remote/releases/tag/v0.1.0) · Windows x64 · .NET Framework 4.8 · MIT
 
 This independent beta controls the **Windows Codex desktop app**. It automatically recognizes **English and Korean** Codex controls. Setup is in English. Dictation runs in Codex, so the utility needs no separate API key.
 
@@ -20,6 +20,13 @@ This independent beta controls the **Windows Codex desktop app**. It automatical
 | **Volume −** | Cancel dictation started with **+** or **F8**. An existing draft stays intact unless you enable clearing. |
 | **Center** (Play/Pause) | In an empty draft, press Tab to accept a suggestion. Tab may move focus if there is no suggestion. Sending is off by default. |
 | **F8** | Toggle dictation while Codex is in front. |
+
+### Changes in v0.1.1
+
+- Press **+** to finish an active recording from another app. The original Codex window can reappear if minimized. Review the draft in Codex before sending.
+- In the foreground Codex window, **Center** can accept a visible suggestion faster. If sending is enabled, press it during dictation to stop and submit the draft once the transcript arrives. Press **−** while waiting to keep the draft without sending.
+
+The download instructions below cover the v0.1.0 beta. To try these changes, [build from source](CONTRIBUTING.md).
 
 ## First run
 

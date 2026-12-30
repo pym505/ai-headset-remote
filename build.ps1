@@ -40,7 +40,7 @@ if($Package){
     # Never archive the working directory, bin directory, or local profiles.
     $dest=Join-Path $PSScriptRoot 'dist'
     [void][IO.Directory]::CreateDirectory($dest)
-    $name='AI-Headset-Remote-v0.1.0-win-x64.zip'
+    $name='AI-Headset-Remote-v0.1.1-win-x64.zip'
     $archive=Join-Path $dest $name
     Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
     $tmp=Join-Path $dest ([IO.Path]::GetRandomFileName())

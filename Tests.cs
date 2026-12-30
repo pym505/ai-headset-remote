@@ -46,15 +46,26 @@ static class Tests {
               !HeadsetControl.PreserveSend(175,true,false,1,true) &&
               !HeadsetControl.PreserveSend(175,false,true,1,true),
               "only an uninterrupted, permitted recording stop preserves a pending send");
-        Check(HeadsetControl.MergedRestart(.4f,.533f,.533f,.463f,.063f) &&
-              !HeadsetControl.MergedRestart(.4f,.533f,.533f,.4f,.063f) &&
-              !HeadsetControl.MergedRestart(.4f,.533f,.533f,.337f,.063f) &&
-              !HeadsetControl.MergedRestart(.4f,.6f,.533f,.463f,.063f) &&
-              !HeadsetControl.MergedRestart(.4f,.533f,.533f,.463f,0f),
+        Check(!HeadsetControl.MergedRestart(0,.4f,.533f,.533f,.463f,.063f),
+              "a filtered restore cannot restart dictation");
+        Check(HeadsetControl.MergedRestart(174,.4f,.533f,.533f,.463f,.063f) &&
+              !HeadsetControl.MergedRestart(174,.4f,.533f,.533f,.4f,.063f) &&
+              !HeadsetControl.MergedRestart(174,.4f,.533f,.533f,.337f,.063f) &&
+              !HeadsetControl.MergedRestart(174,.4f,.6f,.533f,.463f,.063f) &&
+              !HeadsetControl.MergedRestart(174,.4f,.533f,.533f,.463f,0f),
               "only infer a measured plus combined with volume restoration");
         Check(HeadsetControl.BlockTab(false,true,1) && HeadsetControl.BlockTab(true,false,0) &&
               !HeadsetControl.BlockTab(false,true,0) && !HeadsetControl.BlockTab(false,false,12000),
               "never accept suggestions during conversion or from a queued send");
+        Check(!HeadsetControl.RetryLink(1499,0) && HeadsetControl.RetryLink(1500,0) &&
+            !HeadsetControl.RetryLink(6400,1) && HeadsetControl.RetryLink(6500,1) &&
+            HeadsetControl.RetryLink(16000,2) && !HeadsetControl.RetryLink(18000,3) &&
+            !HeadsetControl.RetryLink(30000,2),"bounded, spaced headset recovery");
+        var win=new System.IntPtr(42);
+        Check(HeadsetControl.AcceptProbe(1,1,win,win,true,true) &&
+            !HeadsetControl.AcceptProbe(1,2,win,win,true,true) &&
+            !HeadsetControl.AcceptProbe(1,1,win,System.IntPtr.Zero,false,false) &&
+            !HeadsetControl.AcceptProbe(1,1,win,win,true,false),"discard late UI probes across focus and dictation changes");
         var p=HeadsetProfile.Load(args[0]);
         Check(p.Name=="Y3" && p.KeepAlive && p.Recenter && p.SyncCall,"explicit Y3 default");
         Check(!p.AllowSend && !p.AllowClear && p.AcceptSuggestion && !p.AutoStart,"destructive actions opt in");

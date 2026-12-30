@@ -13,7 +13,7 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("AI Headset Remote")]
 [assembly: System.Reflection.AssemblyProduct("AI Headset Remote")]
 [assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.1-local.2")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.1-local.3")]
 
 [ComImport,Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MM {}
 [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface EnumDevices{
@@ -88,7 +88,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             return profile.Exclusive();
         }
         if(online || clock.ElapsedMilliseconds<nextScan) return false;
-        nextScan=clock.ElapsedMilliseconds+1200;
+        long loss=Interlocked.Read(ref lastLoss);
+        nextScan=clock.ElapsedMilliseconds+(loss!=0 && clock.ElapsedMilliseconds-loss<30000 ? 300 : 1200);
         try {
             if(!profile.Resolve() || !profile.Exclusive()) return false;
         } catch(System.IO.IOException) { return false; }
@@ -97,9 +98,13 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         handsFree.Bind(profile.HandsFreeId);
         return true;
     }
-    // Keep the classic Bluetooth link active without opening an audio stream.
-    // Only query the selected headset while its Windows input endpoint is online.
-    volatile bool maintain = true, closing;
+    // Never pair or open an audio stream. Probe only the selected, previously active device.
+    volatile bool maintain = true, closing, inCall;
+    long lastLoss;
+    internal static bool RetryLink(long age,int attempts) {
+        return attempts>=0 && attempts<3 && age>=0 && age<30000 &&
+               age>=(attempts==0 ? 1500 : attempts==1 ? 6500 : 16000);
+    }
     static ulong BluetoothAddress() {
         ulong match=0;
         using (var devices = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\BTHENUM")) {
@@ -123,24 +128,38 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         return match;
     }
     void KeepLink() {
-        while (!closing) {
+        ulong selected=0;
+        int attempts=0;
+        long next=0;
+        while(!closing) {
             try {
-                if (maintain && online && Connected()) {
-                    ulong address = BluetoothAddress();
-                    if (address == 0) { Thread.Sleep(5000); continue; }
-                    using (var device = BluetoothDevice.FromBluetoothAddressAsync(address).AsTask().GetAwaiter().GetResult()) {
-                        while (device != null && device.Name == profile.Name && !closing && maintain && online && Connected() &&
-                            device.ConnectionStatus == BluetoothConnectionStatus.Connected) {
-                            var result = device.GetRfcommServicesAsync(BluetoothCacheMode.Uncached).AsTask().GetAwaiter().GetResult();
-                            foreach (var service in result.Services) service.Dispose();
-                            if (verify) Console.WriteLine(DateTime.Now.ToString("HH:mm:ss")+" "+profile.Name+" "+result.Error);
-                            if (result.Error != BluetoothError.Success) break;
-                            Thread.Sleep(4000);
-                        }
-                    }
+                Thread.Sleep(300);
+                if(!maintain) { selected=0; continue; }
+                long now=clock.ElapsedMilliseconds;
+                bool recovery=!online;
+                if(!recovery) {
+                    attempts=0;
+                    if(inCall || now<next) continue;
+                    if(selected==0) selected=BluetoothAddress();
+                    next=now+4000;
+                } else {
+                    long lost=Interlocked.Read(ref lastLoss);
+                    if(lost==0 || selected==0 || !RetryLink(now-lost,attempts)) continue;
+                    attempts++;
+                    if(Connected() || !profile.Exclusive()) continue;
                 }
-            } catch (Exception) { Thread.Sleep(2000); }
-            Thread.Sleep(700);
+                if(selected==0 || BluetoothAddress()!=selected) { selected=0; continue; }
+                using(var device=BluetoothDevice.FromBluetoothAddressAsync(selected).AsTask().GetAwaiter().GetResult()) {
+                    if(closing || !maintain || inCall || recovery==online || device==null ||
+                       device.Name!=profile.Name || !device.DeviceInformation.Pairing.IsPaired) continue;
+                    if(recovery) ButtonTiming.Write("link-retry");
+                    else if(!Connected() || device.ConnectionStatus!=BluetoothConnectionStatus.Connected) continue;
+                    var result=device.GetRfcommServicesAsync(BluetoothCacheMode.Uncached).AsTask().GetAwaiter().GetResult();
+                    foreach(var service in result.Services) service.Dispose();
+                    if(result.Error!=BluetoothError.Success) ButtonTiming.Write("link-error");
+                    else if(recovery) ButtonTiming.Write("link-reply");
+                }
+            } catch(Exception) { ButtonTiming.Write("link-error"); Thread.Sleep(2000); }
         }
     }
     static readonly Condition ButtonCondition = new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button);
@@ -329,10 +348,11 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if(action==DeleteKey) return 230;
         return inCall ? 190 : 110;
     }
-    internal static bool MergedRestart(float before, float prior, float call, float now, float step) {
+    internal static bool MergedRestart(int signal,float before, float prior, float call, float now, float step) {
         // The call-to-stereo restore and the next + can arrive as one notification.
         // Only infer a restart for a calibrated single step above the old stereo level.
-        return before>=0 && step>0 && Math.Abs(prior-call)<0.003f &&
+        // A filtered automatic volume restoration alone is never a button press.
+        return signal!=0 && before>=0 && step>0 && Math.Abs(prior-call)<0.003f &&
             Math.Abs(prior-before)>0.004f && Math.Abs(now-before-step)<0.001f;
     }
     IntPtr pendingWindow;
@@ -374,6 +394,14 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     }
     void ReadKeys(bool connected) {
         if (connected!=online) {
+            if(!connected) {
+                bool lost=!Connected();
+                ButtonTiming.Write(lost ? "audio-lost" : "device-conflict");
+                Interlocked.Exchange(ref lastLoss,lost ? clock.ElapsedMilliseconds : 0);
+                nextScan=clock.ElapsedMilliseconds+200;
+                inCall=false;
+                ResetDraft();
+            }
             online=connected;
             ButtonTiming.Write(online ? "online" : "offline");
             settleUntil=clock.ElapsedMilliseconds+1250;
@@ -399,7 +427,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 key=0;
                 restoreUntil=0;
             } else if(callKey==0 && prior!=stereo.Last && profile.PlusAction=="toggle" &&
-                      MergedRestart(stereoBeforeMic,prior,handsFree.Last,stereo.Last,stereoStep)) {
+                      MergedRestart(key,stereoBeforeMic,prior,handsFree.Last,stereo.Last,stereoStep)) {
                 ButtonTiming.Write("restore");
                 key=ToggleKey;
                 merged=true;
@@ -538,6 +566,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         WatchInput(false);
     }
     void ResetDraft() {
+        generation++;
         recording = false;
         DropQueue();
         undoUntil = stopUntil = cancelUntil = preloadAfter = 0;
@@ -622,7 +651,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         }
         if(transcript==null || InputPending()) return;
         if(!waitingForControl && !IsInsertion(initialText,transcript)) { DropQueue(); return; }
-        var root=AutomationElement.FromHandle(target);
+        AutomationElement root=null;
         if(clearWhenReady) ClearComposer(target,root,true);
         else HandleCenter(target,root,true);
     }
@@ -638,7 +667,11 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 var add=ResultAnchor();
                 if(add==null) return;
                 var box = TreeWalker.ControlViewWalker.GetParent(add);
-                if (box == null || One(box,Dictate,add) == null) return;
+                if(box==null) return;
+                // Some Codex states enable Send before restoring the microphone.
+                bool idle=One(box,Dictate,add)!=null;
+                if(!idle && (SendButton(box,add)==null ||
+                    One(box,StopDictation,null)!=null || One(box,StartingDictation,null)!=null)) return;
                 var edit = Editor(add);
                 if (edit == null) return;
                 string value = Value(edit);
@@ -646,7 +679,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 if (!Ready(editorId,id,initialText,value,undoUntil-clock.ElapsedMilliseconds)) {
                     // An empty editor may reappear seconds before the actual transcript.
                     if(editorId!=id) { ButtonTiming.Write("editor-changed"); ResetDraft(); }
-                    else if(actionUntil==0 && !string.IsNullOrWhiteSpace(value) && value==initialText)
+                    else if(idle && actionUntil==0 && !string.IsNullOrWhiteSpace(value) && value==initialText)
                         undoUntil=Math.Min(undoUntil,clock.ElapsedMilliseconds+650);
                     return;
                 }
@@ -690,7 +723,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 if(FindRecordingPair(composerBox)) return true;
             } catch(ElementNotAvailableException) { composerBox=null; }
         }
-        return FindRecordingPair(root);
+        return FindRecordingPair(root ?? AutomationElement.FromHandle(target));
     }
     bool FindRecordingPair(AutomationElement scope) {
         var stop=One(scope,StopDictation,null);
@@ -705,11 +738,13 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if(voiceWindow!=h) return;
         bool ready=RecordingButtons(root);
         var stop=cachedStop;
+        if(!ready && root==null) root=AutomationElement.FromHandle(h);
         var cancel=ready ? cachedCancel : stop==null ? One(root,StartingDictation,null) : null;
         var action=stop==null ? StartingDictation : CancelDictation;
         if(cancel!=null && Click(h,DeleteKey,cancel,action)) {
             restoreUntil=clock.ElapsedMilliseconds+3000;
             voiceWindow=IntPtr.Zero;
+            inCall=false;
             restartUntil=restoreUntil;
             ResetDraft();
         }
@@ -719,6 +754,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             ButtonTiming.Write("pending");
         } else if(cancel==null && One(root,AddFiles,null)!=null) {
             voiceWindow=IntPtr.Zero;
+            inCall=false;
             ResetDraft();
         }
     }
@@ -743,7 +779,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     AutomationElement Composer(AutomationElement root) {
         try { if(Usable(cachedAdd,AddFiles)) return cachedAdd; }
         catch(ElementNotAvailableException) { }
-        cachedAdd=One(root,AddFiles,null);
+        cachedAdd=One(root ?? AutomationElement.FromHandle(target),AddFiles,null);
         if(cachedAdd!=null) composerBox=TreeWalker.ControlViewWalker.GetParent(cachedAdd);
         return cachedAdd;
     }
@@ -754,9 +790,12 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 if(local!=null) return local;
             } catch(ElementNotAvailableException) { composerBox=null; }
         }
+        cachedAdd=null;
         if(clock.ElapsedMilliseconds<nextRootProbe) return null;
-        nextRootProbe=clock.ElapsedMilliseconds+400;
-        return Composer(AutomationElement.FromHandle(target));
+        nextRootProbe=clock.ElapsedMilliseconds+200;
+        if(ui==null) return Composer(AutomationElement.FromHandle(target));
+        Probe(false);
+        return null;
     }
     // A cached button alone is insufficient for a send. Resolve the live anchor again
     // inside its original container and require the current editor to own focus.
@@ -774,25 +813,70 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 }
             } catch(ElementNotAvailableException) { cachedAdd=composerBox=null; }
         }
-        return One(root,AddFiles,null);
+        return One(root ?? AutomationElement.FromHandle(target),AddFiles,null);
+    }
+    // Only discover controls off-thread. Never read text or invoke actions there.
+    // The owner thread rejects results from another foreground window or dictation.
+    int generation;
+    bool probing;
+    internal static bool AcceptProbe(int before,int current,IntPtr window,IntPtr foreground,
+                                     bool expectedRecording,bool activeRecording) {
+        return before==current && window!=IntPtr.Zero && window==foreground && expectedRecording==activeRecording;
+    }
+    void Probe(bool stop) {
+        if(probing || closing || target==IntPtr.Zero || ui==null) return;
+        probing=true;
+        int epoch=generation;
+        IntPtr window=target;
+        var scope=composerBox;
+        long started=clock.ElapsedMilliseconds;
+        ThreadPool.QueueUserWorkItem(_ => {
+            AutomationElement first=null,second=null,box=null;
+            try {
+                if(stop && scope!=null) {
+                    try { first=One(scope,StopDictation,null); }
+                    catch(ElementNotAvailableException) { }
+                }
+                if(first!=null) second=One(scope,CancelDictation,first);
+                if(!stop || second==null) {
+                    var root=AutomationElement.FromHandle(window);
+                    first=One(root,stop ? StopDictation : AddFiles,null);
+                    if(first!=null) {
+                        box=TreeWalker.ControlViewWalker.GetParent(first);
+                        if(stop) second=One(box ?? root,CancelDictation,first);
+                    }
+                }
+            } catch(Exception) { first=second=null; }
+            if(closing) return;
+            try {
+                ui.Post(unused => {
+                    probing=false;
+                    if(closing || target!=window || !AcceptProbe(epoch,generation,window,GetForegroundWindow(),stop,recording)) return;
+                    if(first==null || (stop && second==null)) return;
+                    if(stop) {
+                        cachedStop=first;
+                        cachedCancel=second;
+                    } else if(box!=null && cachedAdd==null) {
+                        cachedAdd=first;
+                        composerBox=box;
+                    } else return;
+                    ButtonTiming.Write(stop ? "stop-cache" : "cache",clock.ElapsedMilliseconds-started);
+                },null);
+            } catch(InvalidOperationException) { } // Window closed.
+        });
     }
     long warmAfter;
     void WarmComposer() {
         if(!media || recording || voiceWindow!=IntPtr.Zero || pendingKey!=0 || undoUntil!=0 ||
            cachedAdd!=null || clock.ElapsedMilliseconds<warmAfter) return;
-        warmAfter=clock.ElapsedMilliseconds+2000;
-        try {
-            // Prefetch only the anchor, never the draft. Recheck the editor at the actual press.
-            long start=clock.ElapsedMilliseconds;
-            Composer(AutomationElement.FromHandle(target));
-            ButtonTiming.Write(cachedAdd==null ? "miss" : "cache",clock.ElapsedMilliseconds-start);
-        } catch(Exception) { cachedAdd=null; }
+        warmAfter=clock.ElapsedMilliseconds+850;
+        Probe(false);
     }
     void ClearComposer(IntPtr h,AutomationElement root,bool queued) {
-        // Never use a prewarmed anchor to choose a draft for send, Tab or deletion.
-        var add=One(root,AddFiles,null);
+        bool focused;
+        var add=CenterAnchor(root,out focused);
         var edit=Editor(add);
-        if(edit==null || test || verify || !profile.AllowClear) return;
+        if(edit==null || test || verify || !profile.AllowClear || (focused && !edit.Current.HasKeyboardFocus)) return;
         var value=(ValuePattern)edit.GetCurrentPattern(ValuePattern.Pattern);
         string id=Identity(edit), draft=Value(edit);
         if(draft.Length==0) return;
@@ -801,6 +885,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             return;
         }
         if(!profile.Exclusive() || Identity(Editor(add))!=id || Value(edit)!=draft || !Current(h,DeleteKey)) return;
+        if(focused && !edit.Current.HasKeyboardFocus) return;
         if(queued && !CanCommit(h,edit)) return;
         value.SetValue("");
         conversionUntil=0;
@@ -861,6 +946,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     }
     void EndVoice(IntPtr h, int key, AutomationElement button) {
         if (!Click(h,key,button,StopDictation)) return;
+        generation++;
         stoppedAt=clock.ElapsedMilliseconds;
         conversionWindow=h;
         conversionUntil=stoppedAt+12000;
@@ -868,7 +954,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if(undoUntil==0) DropQueue();
         restoreUntil=clock.ElapsedMilliseconds+3000;
         cachedStop=cachedCancel=null; preloadAfter=syncCallAfter=0;
-        recording=false; voiceWindow=IntPtr.Zero;
+        recording=false; voiceWindow=IntPtr.Zero; inCall=false;
         restartUntil=restoreUntil;
         stopUntil=cancelUntil=0;
         lastPress=clock.ElapsedMilliseconds;
@@ -877,7 +963,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
     void PreloadStop() {
         if(!recording || (cachedStop!=null && cachedCancel!=null) || preloadAfter==0 ||
            cancelUntil!=0 || stopUntil!=0 || clock.ElapsedMilliseconds<preloadAfter) return;
-        preloadAfter=clock.ElapsedMilliseconds+400;
+        preloadAfter=clock.ElapsedMilliseconds+300;
+        if(ui!=null) { Probe(true); return; }
         try {
             long started=clock.ElapsedMilliseconds;
             if(RecordingButtons(AutomationElement.FromHandle(target)))
@@ -903,8 +990,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             return;
         }
         try {
-            var root=AutomationElement.FromHandle(target);
-            if(RecordingButtons(root)) EndVoice(target,stopKey,cachedStop);
+            if(RecordingButtons(null)) EndVoice(target,stopKey,cachedStop);
             else if(clock.ElapsedMilliseconds-lastPress>=1000) ReconcileComposer(target);
         } catch (Exception) { stopUntil=0; }
     }
@@ -917,6 +1003,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         if(box==null || One(box,Dictate,add)==null) return;
         ResetDraft();
         voiceWindow=IntPtr.Zero;
+        inCall=false;
         restoreUntil=clock.ElapsedMilliseconds+3000;
         cachedAdd=add;
     }
@@ -930,7 +1017,8 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                StopDictation.Matches(cachedStop.Current.Name)) return;
         } catch(Exception) { cachedStop=null; }
         try {
-            if(!RecordingButtons(AutomationElement.FromHandle(target))) ReconcileComposer(target);
+            if(recording && probing && clock.ElapsedMilliseconds-lastPress<3000) return;
+            if(!RecordingButtons(null)) ReconcileComposer(target);
         } catch(Exception) { cachedAdd=null; }
     }
     bool trackKeys, nextRegistered, previousRegistered;
@@ -975,7 +1063,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             ButtonTiming.Write("stop-lookup",clock.ElapsedMilliseconds-started);
             EndVoice(h,key,cachedStop);
         }
-        else if(clock.ElapsedMilliseconds-lastPress<1000 || One(root,StartingDictation,null)!=null) {
+        else if(clock.ElapsedMilliseconds-lastPress<1000 || One(root ?? AutomationElement.FromHandle(h),StartingDictation,null)!=null) {
             stopKey=key;
             stopUntil=clock.ElapsedMilliseconds+7000;
             ButtonTiming.Write("pending");
@@ -989,7 +1077,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
         // Never turn a delayed notification into a new recording or a draft deletion.
         int action=TrackAction(key==NextTrack ? profile.PlusAction : profile.MinusAction);
         if(action==0 || voiceWindow!=h || !Current(h,PlayPause)) { ButtonTiming.Write("inactive"); return; }
-        var root=AutomationElement.FromHandle(h);
+        AutomationElement root=null;
         PrepareCommand(action);
         if(action==ToggleKey) StopRecording(h,ToggleKey,root);
         else CancelRecording(h,root);
@@ -1015,16 +1103,19 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 if(!profile.AllowSend && !profile.AcceptSuggestion) { ButtonTiming.Write("blocked"); return; }
                 if(clearWhenReady) DropQueue();
                 if(clock.ElapsedMilliseconds<nextSend) { ButtonTiming.Write("duplicate"); return; }
-                if(voiceWindow==h && clock.ElapsedMilliseconds-lastPress>=300) {
+                if(voiceWindow==h && clock.ElapsedMilliseconds-lastPress>=300 && !probing) {
                     try { if(!Usable(cachedStop,StopDictation)) ReconcileComposer(h); }
                     catch(ElementNotAvailableException) { cachedStop=null; ReconcileComposer(h); }
                 }
                 if(recording && online) { ReadKeys(true); DispatchKey(); }
                 if(!profile.AllowSend && (recording || (undoUntil!=0 && transcript==null))) return;
                 if((undoUntil!=0 && transcript==null) || (stopUntil!=0 && recording)) {
-                    if(actionUntil==0 && sourceEditor!=null && pendingKey==0 && WatchInput(true)) {
+                    if(sourceEditor!=null && pendingKey==0 && WatchInput(true)) {
+                        if(undoUntil!=0 && clock.ElapsedMilliseconds<undoUntil)
+                            undoUntil=Math.Max(undoUntil,conversionUntil);
                         actionUntil=clock.ElapsedMilliseconds+8000;
                         ButtonTiming.Write("queued");
+                        if(undoUntil!=0 && !recording) TrackResult();
                     }
                     return;
                 }
@@ -1036,13 +1127,13 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                     }
                     return;
                 }
-                HandleCenter(h,AutomationElement.FromHandle(h),false);
+                HandleCenter(h,null,false);
                 return;
             }
             if (key != ToggleKey && key != DeleteKey && key != F8) return;
             if (key == F8 && clock.ElapsedMilliseconds-lastPress < 350) return;
             PrepareCommand(key);
-            var root=AutomationElement.FromHandle(h);
+            AutomationElement root=null;
             if (key==DeleteKey) {
                 if(voiceWindow==h) CancelRecording(h,root);
                 else if(profile.AllowClear && !recording && voiceWindow==IntPtr.Zero) {
@@ -1066,6 +1157,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
                 if(box!=null) button=One(box,Dictate,anchor);
             } else if (key!=ToggleKey || !pendingStartOnly) {
                 // A stale stop button belongs to the last recording. Retry the start below.
+                root=AutomationElement.FromHandle(h);
                 button=One(root,StopDictation,null);
                 if(button!=null && One(root,CancelDictation,button)==null) return;
             }
@@ -1091,6 +1183,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             restoreUntil=restartUntil=0;
             recording=Click(h,key,button,Dictate);
             voiceWindow=recording?h:IntPtr.Zero;
+            inCall=recording;
             if(recording) {
                 preloadAfter=clock.ElapsedMilliseconds+100;
                 if(profile.SyncCall && profile.HandsFree!="") syncCallAfter=clock.ElapsedMilliseconds+320;
@@ -1178,7 +1271,7 @@ sealed class HeadsetControl : NativeWindow, IDisposable {
             target = IsApp(h) ? h : IntPtr.Zero;
             lastForeground=h;
             warmAfter=clock.ElapsedMilliseconds+80;
-        } else if(pendingKey!=ToggleKey) TrackResult();
+        } else if(pendingKey==0) TrackResult();
         bool active = target != IntPtr.Zero;
         if (active && !keyboard) keyboard = RegisterHotKey(Handle, F8, 0x4000, F8);
         if (!active && keyboard) { UnregisterHotKey(Handle,F8); keyboard = false; }

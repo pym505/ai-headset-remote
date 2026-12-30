@@ -9,6 +9,7 @@ internal static class ButtonTiming {
     const string Marker = "button-timing.local";
     const int MaxBytes = 128 * 1024;
     static readonly HashSet<string> Events = new HashSet<string>(StringComparer.Ordinal) {
+        "radio-up", "radio-down", "clear-wait", "clear-miss", "no-editor", "empty",
         "link-retry", "link-reply", "link-error", "audio-lost", "device-conflict",
         "editor-changed", "result-timeout", "tab-blocked", "stop-cache", "stop-lookup",
         "focus-change", "focus-lookup", "full-lookup",

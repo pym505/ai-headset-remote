@@ -66,6 +66,11 @@ static class Tests {
             !HeadsetControl.AcceptProbe(1,2,win,win,true,true) &&
             !HeadsetControl.AcceptProbe(1,1,win,System.IntPtr.Zero,false,false) &&
             !HeadsetControl.AcceptProbe(1,1,win,win,true,false),"discard late UI probes across focus and dictation changes");
+        Check(HeadsetControl.SameDraft("1","1","draft","draft") &&
+              !HeadsetControl.SameDraft("1","2","draft","draft") &&
+              !HeadsetControl.SameDraft("1","1","draft","edit") &&
+              !HeadsetControl.SameDraft(null,null,"same","same") &&
+              !HeadsetControl.SameDraft("1","1","",""),"never carry a delayed minus to another draft");
         var p=HeadsetProfile.Load(args[0]);
         Check(p.Name=="Y3" && p.KeepAlive && p.Recenter && p.SyncCall,"explicit Y3 default");
         Check(!p.AllowSend && !p.AllowClear && p.AcceptSuggestion && !p.AutoStart,"destructive actions opt in");
